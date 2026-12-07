@@ -18,6 +18,22 @@ apt -y install \
     net-tools \
     netcat
 
+# Install JetBrains Mono Nerd Font system-wide (this script runs via sudo).
+(
+    font_tmp_dir=$(mktemp -d) || exit 1
+    trap 'rm -rf -- "$font_tmp_dir"' EXIT
+    font_install_dir=/usr/local/share/fonts/JetBrainsMono
+
+    apt -y install fontconfig unzip || exit 1
+    curl -fL --retry 3 \
+        https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip \
+        -o "$font_tmp_dir/JetBrainsMono.zip" || exit 1
+    unzip -q "$font_tmp_dir/JetBrainsMono.zip" -d "$font_tmp_dir/fonts" || exit 1
+    install -d -m 755 "$font_install_dir" || exit 1
+    install -m 644 "$font_tmp_dir/fonts/"*.ttf "$font_install_dir/" || exit 1
+    fc-cache -f "$font_install_dir" || exit 1
+) || exit 1
+
 ########################################################
 # Install programming languages
 ########################################################
@@ -110,7 +126,7 @@ snap install firefox
 
 # Install oh-my-zsh
 apt -y install zsh
-bash -c "$(curl -fsSL https://raw.github.com/ohmyzsh/ohmyzsh/master/tools/install.sh)
+bash -c "$(curl -fsSL https://raw.github.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
 git clone https://github.com/zsh-users/zsh-autosuggestions ~/.oh-my-zsh/custom/plugins/zsh-autosuggestions
 
 # Install oh-my-bash

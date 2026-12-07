@@ -139,9 +139,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/ohmybash/oh-my-bash/mast
 brew install bash-completion
 echo "[ -f /usr/local/etc/bash_completion ] && . /usr/local/etc/bash_completion" >>~/.bash_profile
 
-# Install Nerd Fonts
-brew tap homebrew/cask-fonts
-brew install --cask font-roboto-mono-nerd-font
+# Install JetBrains Mono Nerd Font
+brew install --cask font-jetbrains-mono-nerd-font
 
 # Use zsh by default
 chsh -s /bin/zsh

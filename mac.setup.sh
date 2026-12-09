@@ -119,14 +119,14 @@ brew install golangci-lint
 go install golang.org/x/tools/cmd/goimports@latest
 go install github.com/go-delve/delve/cmd/dlv@latest
 # python
-pip3 install pylint
-pip3 install flake8
+brew install pylint
+brew install flake8
 brew install autopep8
 # lua
 luarocks install luacheck
 luarocks install --server=https://luarocks.org/dev luaformatter
 # yaml
-pip3 install yamllint
+brew install yamllint
 # spell
 npm install -g cspel
 # protobuf

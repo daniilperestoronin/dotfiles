@@ -341,7 +341,7 @@ class SetupTests(unittest.TestCase):
     def test_mac_setup_stops_at_failed_required_commands(self):
         self.prepare_mac_commands()
         for command, stage in (("brew", "Homebrew setup"),
-                               ("pip3", "package installation"),
+                               ("luarocks", "package installation"),
                                ("code", "VS Code extensions"),
                                ("curl", "shell setup")):
             with self.subTest(command=command):
@@ -387,6 +387,11 @@ class SetupTests(unittest.TestCase):
             self.assertIn("macOS setup completed.", result.stdout)
         self.assertTrue((prefix_bin / "sha256sum").samefile(prefix_bin / "gsha256sum"))
         self.assertFalse(any(c["name"] in ("git", "curl") for c in self.commands()))
+        self.assertFalse(any(c["name"] in ("pip3", "python", "python3")
+                             for c in self.commands()))
+        installed = [c["args"] for c in self.commands() if c["name"] == "brew"]
+        for package in ("pylint", "flake8", "yamllint", "autopep8"):
+            self.assertIn(["install", package], installed)
         self.assertEqual(list(self.tmp.iterdir()), [])
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
@@ -533,7 +538,7 @@ class SetupTests(unittest.TestCase):
                 self.env.update(TEST_ARCH=arch, TEST_BREW_PREFIX=str(prefix))
                 self.log.write_text("")
                 # Stop after checking that installed brew serves later package commands.
-                result = self.run_script(script, fail="pip3")
+                result = self.run_script(script, fail="luarocks")
                 self.assertEqual(result.returncode, 17, result.stderr)
                 self.assertIn("Homebrew setup completed.", result.stdout)
                 commands = self.commands()

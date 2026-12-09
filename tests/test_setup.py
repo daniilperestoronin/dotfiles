@@ -138,14 +138,14 @@ class SetupTests(unittest.TestCase):
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_bootstrap_propagates_setup_failure(self):
-        result = self.run_script("bootstrap.sh", answer="yn", fail="apt-get")
+        result = self.run_script("bootstrap.sh", answer="y\nn\n", fail="apt-get")
         self.assertEqual(result.returncode, 17, result.stderr)
         self.assertFalse((self.home / ".bashrc").exists())
         self.assertFalse(any(c["name"] == "go" for c in self.commands()))
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_local_configs_do_not_require_a_reachable_git_remote(self):
-        result = self.run_script("bootstrap.sh", answer="ny", fail="git")
+        result = self.run_script("bootstrap.sh", answer="n\ny\n", fail="git")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / ".bashrc").read_bytes(),
                          (REPO / ".bashrc").read_bytes())
@@ -159,11 +159,117 @@ class SetupTests(unittest.TestCase):
             shutil.copy2(REPO / name, archive)
         for name in (".config", "vscode"):
             shutil.copytree(REPO / name, archive / name)
-        result = self.run_script(archive / "bootstrap.sh", answer="ny")
+        result = self.run_script(archive / "bootstrap.sh", answer="n\ny\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / ".config/Code/User/settings.json").read_bytes(),
                          (REPO / "vscode/settings.json").read_bytes())
         self.assertFalse(self.log.exists(), "Archive bootstrap must not run git pull")
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_conflicts_are_listed_before_stopping_the_entire_update(self):
+        existing = (".bashrc", ".tmux.conf", ".config/helix/config.toml",
+                    ".config/mitr/mitr.yml", ".config/Code/User/settings.json")
+        for name in existing:
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("original " + name)
+        result = self.run_script("bootstrap.sh", answer="y\ny\n2\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in existing:
+            self.assertIn(str(self.home / name), result.stdout)
+            self.assertEqual((self.home / name).read_text(), "original " + name)
+        self.assertIn("1) Overwrite", result.stdout)
+        self.assertIn("2) Stop update", result.stdout)
+        self.assertIn("No changes were made", result.stdout)
+        self.assertFalse((self.home / ".zshrc").exists())
+        self.assertFalse(self.log.exists(), "Cancellation must precede component installation")
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_overwrite_replaces_only_managed_configuration(self):
+        existing = self.home / ".bashrc"
+        existing.write_text("original")
+        unrelated = self.home / ".config/bat/local-notes"
+        unrelated.parent.mkdir(parents=True)
+        unrelated.write_text("keep this")
+        result = self.run_script("bootstrap.sh", answer="n\ny\n1\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(existing.read_bytes(), (REPO / ".bashrc").read_bytes())
+        self.assertEqual(unrelated.read_text(), "keep this")
+        for path in (REPO / ".config").rglob("*"):
+            if path.is_file():
+                relative = path.relative_to(REPO)
+                target = self.home / (".tmux.conf" if relative == Path(".config/tmux/tmux.conf")
+                                      else relative)
+                self.assertEqual(target.read_bytes(), path.read_bytes())
+        self.assertEqual((self.home / ".config/Code/User/settings.json").read_bytes(),
+                         (REPO / "vscode/settings.json").read_bytes())
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_empty_input_eof_and_invalid_choice_do_not_authorize_overwrite(self):
+        existing = self.home / ".bashrc"
+        existing.write_text("original")
+        for choice in ("", "\n", "invalid\n2\n"):
+            with self.subTest(choice=choice):
+                result = self.run_script("bootstrap.sh", answer="n\ny\n" + choice)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(existing.read_text(), "original")
+                self.assertFalse((self.home / ".zshrc").exists())
+                self.assertIn("Update stopped", result.stdout)
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_overwrite_replaces_links_without_changing_their_targets(self):
+        referent = self.base / "external-config"
+        referent.write_text("keep external config")
+        (self.home / ".bashrc").symlink_to(referent)
+        missing = self.base / "missing-config"
+        (self.home / ".zshrc").symlink_to(missing)
+        result = self.run_script("bootstrap.sh", answer="n\ny\n1\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in (".bashrc", ".zshrc"):
+            self.assertIn(str(self.home / name), result.stdout)
+            self.assertFalse((self.home / name).is_symlink())
+            self.assertEqual((self.home / name).read_bytes(), (REPO / name).read_bytes())
+        self.assertEqual(referent.read_text(), "keep external config")
+        self.assertFalse(missing.exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_invalid_destination_stops_before_writing_any_configs(self):
+        blocked = self.home / ".config"
+        blocked.write_text("not a directory")
+        result = self.run_script("bootstrap.sh", answer="y\ny\n1\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a directory", result.stderr)
+        self.assertEqual(blocked.read_text(), "not a directory")
+        self.assertFalse((self.home / ".bashrc").exists())
+        self.assertFalse(self.log.exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_macos_vscode_settings_participate_in_conflict_confirmation(self):
+        self.env["OSTYPE"] = "darwin"
+        settings = self.home / "Library/Application Support/Code/User/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("original")
+        result = self.run_script("bootstrap.sh", answer="n\ny\n2\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(settings), result.stdout)
+        self.assertEqual(settings.read_text(), "original")
+        self.assertFalse((self.home / ".bashrc").exists())
+        result = self.run_script("bootstrap.sh", answer="n\ny\n1\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(settings.read_bytes(), (REPO / "vscode/settings.json").read_bytes())
+        self.assertFalse((self.home / ".config/Code").exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_directory_at_file_destination_is_not_overwritten(self):
+        directory = self.home / ".zshrc"
+        directory.mkdir()
+        (directory / "keep").write_text("original")
+        result = self.run_script("bootstrap.sh", answer="y\ny\n1\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("found a directory", result.stderr)
+        self.assertEqual((directory / "keep").read_text(), "original")
+        self.assertFalse((self.home / ".bashrc").exists())
+        self.assertFalse(self.log.exists())
 
     @unittest.skipUnless(os.geteuid() == 0, "Requires an existing root test environment")
     def test_root_is_rejected_before_external_commands(self):

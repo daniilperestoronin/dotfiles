@@ -25,6 +25,24 @@ Inspect and repair only the affected files before rerunning setup.
 Bootstrap uses the local checkout without updating it. Run `git pull --ff-only`
 in the repository separately when you want to update your dotfiles.
 
+Bootstrap collects your choices before installing components or copying configs.
+If any managed configuration files already exist, it lists their paths and offers
+`1) Overwrite` or `2) Stop update`. Overwrite applies to all listed files; stopping,
+pressing Enter or closing input cancels the entire run before changes are made.
+Invalid choices are requested again. With no existing files, copying proceeds
+without an overwrite prompt.
+
+Only the managed files are copied; unrelated files under `~/.config` are retained.
+Existing symlinks are listed too. Overwriting replaces the link with a regular
+file without modifying its previous target. A directory where a configuration
+file should be, or a non-directory parent, stops the run before installation.
+Overwrite does not create backups.
+
+The repository stores the tmux configuration in `.config/tmux/tmux.conf` and
+installs it as `~/.tmux.conf`, preserving its existing location. The mitr
+configuration is installed as `~/.config/mitr/mitr.yml`. Both participate in the
+overwrite confirmation. These files do not add tmux or mitr to the package lists.
+
 ### Using git
 
 ```bash

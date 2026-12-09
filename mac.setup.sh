@@ -8,6 +8,21 @@ if (( EUID == 0 )); then
     exit 1
 fi
 
+stage="platform checks"
+if [[ $OSTYPE != darwin* ]]; then
+    printf 'Error: macOS setup requires macOS, got %s.\n' "$OSTYPE" >&2
+    exit 1
+fi
+machine_arch=$(uname -m)
+case $machine_arch in
+    arm64) default_brew=/opt/homebrew/bin/brew ;;
+    x86_64) default_brew=/usr/local/bin/brew ;;
+    *)
+        printf 'Error: unsupported macOS architecture: %s. Expected x86_64 or arm64.\n' "$machine_arch" >&2
+        exit 1
+        ;;
+esac
+
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 setup_tmp_dir=$(mktemp -d)
 trap 'rm -rf -- "$setup_tmp_dir"' EXIT
@@ -24,7 +39,8 @@ link_if_needed() {
 }
 
 stage="Homebrew setup"
-if ! command -v brew >/dev/null 2>&1; then
+brew_bin=$(command -v brew || printf '%s' "$default_brew")
+if [[ ! -x $brew_bin ]]; then
     printf '%s\n' 'Installing Homebrew...'
     curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh \
         -o "$setup_tmp_dir/homebrew.sh"
@@ -32,13 +48,18 @@ if ! command -v brew >/dev/null 2>&1; then
 else
     echo "Updating Homebrew"
     # Make sure we’re using the latest Homebrew.
-    brew update
+    "$brew_bin" update
     # Upgrade any already-installed formulae.
-    brew upgrade
+    "$brew_bin" upgrade
 fi
 
-# Resolve the prefix before reporting Homebrew setup as complete.
-BREW_PREFIX=$(brew --prefix)
+# Capture separately so a failed shellenv command cannot be hidden by eval.
+brew_env=$("$brew_bin" shellenv bash)
+eval "$brew_env"
+unset brew_env
+BREW_PREFIX=$("$brew_bin" --prefix)
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p "$HOME/.local/bin"
 printf '%s\n' 'Homebrew setup completed.'
 stage="package installation"
 
@@ -121,11 +142,12 @@ brew install minikube
 brew install kubectl
 brew install helm
 
-if [[ ! -f /opt/kubectx/kubectx || ! -f /opt/kubectx/kubens ]]; then
-    git clone https://github.com/ahmetb/kubectx /opt/kubectx
+kubectx_dir="$HOME/.local/share/kubectx"
+if [[ ! -f "$kubectx_dir/kubectx" || ! -f "$kubectx_dir/kubens" ]]; then
+    git clone https://github.com/ahmetb/kubectx "$kubectx_dir"
 fi
-link_if_needed /opt/kubectx/kubectx /usr/local/bin/kubectx
-link_if_needed /opt/kubectx/kubens /usr/local/bin/kubens
+link_if_needed "$kubectx_dir/kubectx" "$HOME/.local/bin/kubectx"
+link_if_needed "$kubectx_dir/kubens" "$HOME/.local/bin/kubens"
 
 # Install lens
 brew install --cask lens
@@ -178,7 +200,6 @@ if [[ ! -f "$HOME/.oh-my-bash/oh-my-bash.sh" ]]; then
     bash "$setup_tmp_dir/oh-my-bash.sh" --unattended
 fi
 brew install bash-completion
-echo "[ -f /usr/local/etc/bash_completion ] && . /usr/local/etc/bash_completion" >>~/.bash_profile
 
 # Install JetBrains Mono Nerd Font
 brew install --cask font-jetbrains-mono-nerd-font

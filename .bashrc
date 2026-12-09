@@ -4,7 +4,29 @@ case $- in
     *) return;;
 esac
 
+# Load Homebrew before shell plugins and completion initialization.
+if [[ $OSTYPE == darwin* ]]; then
+    brew_bin=$(command -v brew || true)
+    if [[ -z $brew_bin ]]; then
+        case $(uname -m) in
+            arm64) brew_bin=/opt/homebrew/bin/brew ;;
+            x86_64) brew_bin=/usr/local/bin/brew ;;
+        esac
+    fi
+    if [[ -x $brew_bin ]]; then
+        if brew_env=$("$brew_bin" shellenv bash); then
+            eval "$brew_env"
+        fi
+    fi
+    unset brew_bin brew_env
+fi
+
 export PATH="$HOME/.local/bin:$PATH:$HOME/.cargo/bin"
+
+if [[ -n ${HOMEBREW_PREFIX:-} && -r $HOMEBREW_PREFIX/etc/bash_completion ]]; then
+    # shellcheck source=/dev/null
+    source "$HOMEBREW_PREFIX/etc/bash_completion"
+fi
 
 # Path to your oh-my-bash installation.
 export OSH="$HOME/.oh-my-bash"

@@ -3,6 +3,11 @@ set -Eeuo pipefail
 stage=initialization
 trap 'printf "Error: %s: %s failed at line %s (exit %s). Earlier changes have not been rolled back.\n" "$0" "$stage" "$LINENO" "$?" >&2' ERR
 
+if [[ $OSTYPE != darwin* ]]; then
+    printf 'Error: macOS preferences require macOS, got %s.\n' "$OSTYPE" >&2
+    exit 1
+fi
+
 stage="macOS preferences"
 
 # Ask for the administrator password upfront

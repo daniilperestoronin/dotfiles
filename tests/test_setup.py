@@ -12,7 +12,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 MOCK = r'''
-import json, os, pathlib, subprocess, sys
+import json, os, pathlib, shlex, subprocess, sys
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ["TEST_LOG"], "a") as log:
@@ -32,13 +32,23 @@ if name == "curl":
     target = pathlib.Path(args[args.index("-o") + 1])
     status = 19 if target.name == os.environ.get("FAIL_INSTALLER") else 0
     target.write_text("#!/bin/sh\nexit " + str(status) + "\n")
+    if target.name == "homebrew.sh" and os.environ.get("TEST_BREW_TEMPLATE") and not status:
+        target.write_text('#!/bin/sh\nset -e\nmkdir -p "$TEST_BREW_PREFIX/bin"\n'
+                          'cp "$TEST_BREW_TEMPLATE" "$TEST_BREW_PREFIX/bin/brew"\n'
+                          'chmod +x "$TEST_BREW_PREFIX/bin/brew"\n')
 if name == "brew" and args == ["--prefix"]:
     print(os.environ["TEST_BREW_PREFIX"])
+if name == "brew" and args[:1] == ["shellenv"]:
+    prefix = os.environ["TEST_BREW_PREFIX"]
+    print("export HOMEBREW_PREFIX=" + shlex.quote(prefix))
+    print("export PATH=" + shlex.quote(prefix + "/bin:" + prefix + "/sbin:" + os.environ["PATH"]))
+if name == "uname" and args == ["-m"]:
+    print(os.environ.get("TEST_ARCH", "x86_64"))
 if name == "unzip":
     target = pathlib.Path(args[args.index("-d") + 1])
     target.mkdir()
     (target / "font.ttf").touch()
-if name == "git" and args[0] == "clone" and args[-1] != "/opt/kubectx":
+if name == "git" and args[0] == "clone":
     target = pathlib.Path(args[-1])
     target.mkdir(parents=True)
     for binary in ("kubectx", "kubens"):
@@ -71,7 +81,7 @@ class SetupTests(unittest.TestCase):
             directory.mkdir()
         self.log = self.base / "commands.jsonl"
         for name in ("sudo", "apt-get", "snap", "curl", "unzip", "install",
-                     "fc-cache", "git", "go", "python3", "npm", "code", "chsh"):
+                     "fc-cache", "git", "go", "python3", "npm", "code", "chsh", "uname"):
             command = self.bin / name
             command.write_text("#!" + sys.executable + "\n" + MOCK)
             command.chmod(0o755)
@@ -99,6 +109,7 @@ class SetupTests(unittest.TestCase):
             command.write_text("#!" + sys.executable + "\n" + MOCK)
             command.chmod(0o755)
         self.env["TEST_BREW_PREFIX"] = str(self.base / "brew")
+        self.env["OSTYPE"] = "darwin"
 
     def prepare_installed_mac(self):
         self.prepare_mac_commands()
@@ -107,9 +118,9 @@ class SetupTests(unittest.TestCase):
         prefix_bin.mkdir(parents=True)
         (prefix_bin / "gsha256sum").touch()
         (prefix_bin / "sha256sum").symlink_to(prefix_bin / "gsha256sum")
-        kubectx = self.base / "opt/kubectx"
+        kubectx = self.home / ".local/share/kubectx"
         (kubectx / ".git").mkdir(parents=True)
-        local_bin = self.base / "usr/local/bin"
+        local_bin = self.home / ".local/bin"
         local_bin.mkdir(parents=True)
         for tool in ("kubectx", "kubens"):
             (kubectx / tool).write_text("#!/bin/sh\nexit 0\n")
@@ -119,14 +130,22 @@ class SetupTests(unittest.TestCase):
             path = self.home / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# Already installed\n")
-        # Relocate only the script's fixed system paths; never touch host directories.
-        script = self.base / "mac.setup.sh"
-        script.write_text((REPO / "mac.setup.sh").read_text()
-                          .replace("/opt/kubectx", str(kubectx))
-                          .replace("/usr/local/bin", str(local_bin)))
-        (self.base / "vscode").symlink_to(REPO / "vscode", target_is_directory=True)
-        (self.base / ".macos").symlink_to(REPO / ".macos")
-        return script, prefix_bin
+        return REPO / "mac.setup.sh", prefix_bin
+
+    def script_with_paths(self, name, replacements):
+        # Substitute system paths only in a test copy, without production test switches.
+        directory = self.base / "scripts"
+        directory.mkdir(exist_ok=True)
+        for resource in ("vscode", ".macos"):
+            path = directory / resource
+            if not path.exists():
+                path.symlink_to(REPO / resource)
+        content = (REPO / name).read_text()
+        for old, new in replacements.items():
+            content = content.replace(old, str(new))
+        script = directory / name
+        script.write_text(content)
+        return script
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_linux_privilege_boundaries(self):
@@ -343,7 +362,7 @@ class SetupTests(unittest.TestCase):
         result = self.run_script("mac.setup.sh", fail="curl")
         self.assertEqual(result.returncode, 17, result.stderr)
         self.assertIn("Homebrew setup", result.stderr)
-        self.assertEqual([c["name"] for c in self.commands()], ["curl"])
+        self.assertEqual([c["name"] for c in self.commands()], ["uname", "curl"])
         self.assertNotIn("completed", result.stdout)
         self.assertEqual(list(self.tmp.iterdir()), [])
 
@@ -400,7 +419,7 @@ class SetupTests(unittest.TestCase):
         self.assertIn("shell setup", result.stderr)
         self.assertEqual(self.commands()[-1]["name"], "curl")
 
-        (self.base / "opt/kubectx/kubens").unlink()
+        (self.home / ".local/share/kubectx/kubens").unlink()
         self.log.write_text("")
         result = self.run_script(script)
         self.assertNotEqual(result.returncode, 0)
@@ -432,6 +451,130 @@ class SetupTests(unittest.TestCase):
         result = self.run_script(".macos", fail="sudo")
         self.assertEqual(result.returncode, 17, result.stderr)
         self.assertEqual([c["name"] for c in self.commands()], ["sudo"])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_linux_distribution_checks_precede_changes(self):
+        release = self.base / "os-release"
+        script = self.script_with_paths("linux.setup.sh", {"/etc/os-release": release})
+        for contents in ("ID=fedora\n", "NAME=Unknown\n", None):
+            with self.subTest(contents=contents):
+                if contents is None:
+                    release.unlink()
+                else:
+                    release.write_text(contents)
+                result = self.run_script(script)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Error:", result.stderr)
+                self.assertFalse(self.log.exists())
+                self.assertEqual(list(self.home.iterdir()), [])
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_linux_architecture_selects_minikube_binary(self):
+        release = self.base / "os-release"
+        script = self.script_with_paths("linux.setup.sh", {"/etc/os-release": release})
+        for distro, arch, binary in (("ubuntu", "x86_64", "amd64"),
+                                     ("debian", "aarch64", "arm64")):
+            with self.subTest(distro=distro, arch=arch):
+                release.write_text("ID=" + distro + "\n")
+                self.env["TEST_ARCH"] = arch
+                self.log.write_text("")
+                result = self.run_script(script, fail="go")
+                self.assertEqual(result.returncode, 17, result.stderr)
+                downloads = [a for c in self.commands() if c["name"] == "curl"
+                             for a in c["args"] if "minikube-linux-" in a]
+                self.assertEqual(len(downloads), 1)
+                self.assertTrue(downloads[0].endswith("minikube-linux-" + binary))
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_linux_missing_package_manager_stops_before_changes(self):
+        (self.bin / "apt-get").unlink()
+        self.env["PATH"] = str(self.bin)
+        result = self.run_script("linux.setup.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("required command is missing: apt-get", result.stderr)
+        self.assertFalse(self.log.exists())
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_platform_and_architecture_rejection_precedes_changes(self):
+        for script, os_type, arch in (("linux.setup.sh", "darwin", "x86_64"),
+                                      ("mac.setup.sh", "linux-gnu", "x86_64"),
+                                      (".macos", "linux-gnu", "x86_64"),
+                                      ("bootstrap.sh", "freebsd", "x86_64"),
+                                      ("linux.setup.sh", "linux-gnu", "riscv64"),
+                                      ("mac.setup.sh", "darwin", "ppc64")):
+            with self.subTest(script=script, os_type=os_type, arch=arch):
+                self.env.update(OSTYPE=os_type, TEST_ARCH=arch)
+                self.log.write_text("")
+                result = self.run_script(script, answer="y\ny\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Error:", result.stderr)
+                self.assertTrue(all(c["name"] == "uname" for c in self.commands()))
+                self.assertEqual(list(self.home.iterdir()), [])
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_fresh_homebrew_is_available_in_the_current_process(self):
+        self.prepare_mac_commands()
+        template = self.base / "brew-template"
+        shutil.copy2(self.bin / "brew", template)
+        (self.bin / "brew").unlink()
+        self.env["TEST_BREW_TEMPLATE"] = str(template)
+        intel = self.base / "intel-prefix"
+        arm = self.base / "arm-prefix"
+        script = self.script_with_paths("mac.setup.sh", {
+            "/usr/local/bin/brew": intel / "bin/brew",
+            "/opt/homebrew/bin/brew": arm / "bin/brew",
+        })
+        for arch, prefix in (("x86_64", intel), ("arm64", arm)):
+            with self.subTest(arch=arch):
+                self.env.update(TEST_ARCH=arch, TEST_BREW_PREFIX=str(prefix))
+                self.log.write_text("")
+                # Stop after checking that installed brew serves later package commands.
+                result = self.run_script(script, fail="pip3")
+                self.assertEqual(result.returncode, 17, result.stderr)
+                self.assertIn("Homebrew setup completed.", result.stdout)
+                commands = self.commands()
+                self.assertTrue(any(c["name"] == "brew" and c["args"] == ["shellenv", "bash"]
+                                    for c in commands))
+                self.assertTrue(any(c["name"] == "brew" and c["args"] == ["install", "coreutils"]
+                                    for c in commands))
+                self.assertTrue((prefix / "bin/brew").exists())
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_shell_configs_load_homebrew_and_prefix_relative_completion(self):
+        self.prepare_mac_commands()
+        prefix = Path(self.env["TEST_BREW_PREFIX"])
+        (prefix / "bin").mkdir(parents=True)
+        shutil.move(self.bin / "brew", prefix / "bin/brew")
+        (prefix / "etc").mkdir()
+        (prefix / "etc/bash_completion").write_text("export COMPLETION_LOADED=yes\n")
+        for name in (".oh-my-bash/oh-my-bash.sh", ".oh-my-zsh/oh-my-zsh.sh"):
+            path = self.home / name
+            path.parent.mkdir(parents=True)
+            path.write_text('printf "PLUGIN_PREFIX=%s\\n" "$HOMEBREW_PREFIX"\n')
+        for name, shell in ((".bashrc", "/bin/bash"), (".zshrc", "/usr/bin/zsh")):
+            with self.subTest(shell=shell):
+                if not Path(shell).exists():
+                    continue
+                config = self.script_with_paths(name, {
+                    "/usr/local/bin/brew": prefix / "bin/brew",
+                })
+                result = subprocess.run(
+                    # Zsh resets OSTYPE at startup, so simulate macOS inside the shell.
+                    [shell, "-fic", 'OSTYPE=darwin; source "$TEST_CONFIG"; command -v brew; '
+                     'printf "COMPLETION=%s\\n" "${COMPLETION_LOADED:-no}"'],
+                    env={**self.env, "TEST_CONFIG": str(config)}, cwd=self.base,
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("PLUGIN_PREFIX=" + str(prefix), result.stdout)
+                self.assertIn(str(prefix / "bin/brew"), result.stdout)
+                if name == ".bashrc":
+                    self.assertIn("COMPLETION=yes", result.stdout)
 
     @unittest.skipUnless(os.geteuid() == 0, "Requires an existing root test environment")
     def test_root_is_rejected_before_external_commands(self):

@@ -1,6 +1,23 @@
 # If you come from bash you might have to change your $PATH.
 # export PATH=$HOME/bin:/usr/local/bin:$PATH
 
+# Load Homebrew before shell plugins and completion initialization.
+if [[ $OSTYPE == darwin* ]]; then
+    brew_bin=$(command -v brew || true)
+    if [[ -z $brew_bin ]]; then
+        case $(uname -m) in
+            arm64) brew_bin=/opt/homebrew/bin/brew ;;
+            x86_64) brew_bin=/usr/local/bin/brew ;;
+        esac
+    fi
+    if [[ -x $brew_bin ]]; then
+        if brew_env=$("$brew_bin" shellenv zsh); then
+            eval "$brew_env"
+        fi
+    fi
+    unset brew_bin brew_env
+fi
+
 export PATH="$HOME/.local/bin:$PATH:$HOME/.cargo/bin"
 
 # Path to your oh-my-zsh installation.

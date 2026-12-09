@@ -8,6 +8,40 @@ if (( EUID == 0 )); then
     exit 1
 fi
 
+stage="platform checks"
+if [[ $OSTYPE != linux-gnu* ]]; then
+    printf 'Error: Linux setup requires GNU/Linux, got %s.\n' "$OSTYPE" >&2
+    exit 1
+fi
+if [[ ! -r /etc/os-release ]]; then
+    printf '%s\n' 'Error: cannot identify the Linux distribution: /etc/os-release is missing.' >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+source /etc/os-release
+case ${ID:-} in
+    ubuntu|debian) ;;
+    *)
+        printf 'Error: unsupported Linux distribution: %s. Expected Ubuntu or Debian.\n' "${ID:-unknown}" >&2
+        exit 1
+        ;;
+esac
+for required in apt-get sudo; do
+    if ! command -v "$required" >/dev/null 2>&1; then
+        printf 'Error: required command is missing: %s.\n' "$required" >&2
+        exit 1
+    fi
+done
+machine_arch=$(uname -m)
+case $machine_arch in
+    x86_64|amd64) minikube_arch=amd64 ;;
+    aarch64|arm64) minikube_arch=arm64 ;;
+    *)
+        printf 'Error: unsupported Linux architecture: %s. Expected x86_64 or ARM64.\n' "$machine_arch" >&2
+        exit 1
+        ;;
+esac
+
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 setup_tmp_dir=$(mktemp -d)
 trap 'rm -rf -- "$setup_tmp_dir"' EXIT
@@ -48,7 +82,7 @@ install_system_components() {
     sudo fc-cache -f /usr/local/share/fonts/JetBrainsMono
 
     curl -fL --retry 3 \
-        https://github.com/kubernetes/minikube/releases/latest/download/minikube-linux-amd64 \
+        "https://github.com/kubernetes/minikube/releases/latest/download/minikube-linux-$minikube_arch" \
         -o "$setup_tmp_dir/minikube"
     sudo install -d -m 755 /usr/local/bin
     sudo install -m 755 "$setup_tmp_dir/minikube" /usr/local/bin/minikube

@@ -22,6 +22,12 @@ password separately.
 Existing root-owned files from earlier installations are not changed automatically.
 Inspect and repair only the affected files before rerunning setup.
 
+Setup scripts stop on required command failures and return a nonzero exit code.
+Errors identify the script, stage and line; completion messages show which stages
+finished. Earlier changes are not rolled back. Downloaded installers are executed
+only after a successful download. Failure to restart macOS GUI applications is
+reported as a warning because an application may not be running.
+
 Bootstrap uses the local checkout without updating it. Run `git pull --ff-only`
 in the repository separately when you want to update your dotfiles.
 

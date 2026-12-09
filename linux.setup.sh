@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-trap 'printf "Error: %s failed at line %s (exit %s).\n" "$0" "$LINENO" "$?" >&2' ERR
+stage=initialization
+trap 'printf "Error: %s: %s failed at line %s (exit %s). Earlier changes have not been rolled back.\n" "$0" "$stage" "$LINENO" "$?" >&2' ERR
 
 if (( EUID == 0 )); then
     printf '%s\n' 'Error: run this script as a regular user, without sudo.' >&2
@@ -12,6 +13,7 @@ setup_tmp_dir=$(mktemp -d)
 trap 'rm -rf -- "$setup_tmp_dir"' EXIT
 
 install_system_components() {
+    stage="system components"
     printf '%s\n' 'Installing system components...'
     sudo apt-get update
     sudo apt-get install -y \
@@ -56,6 +58,7 @@ install_system_components() {
 }
 
 install_user_components() {
+    stage="user components"
     printf '%s\n' 'Installing user components...'
     mkdir -p "$HOME/.local/bin"
     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH:/snap/bin"
@@ -110,5 +113,6 @@ install_user_components() {
 
 # Keep these calls outside conditionals so errexit remains active inside them.
 install_system_components
+printf '%s\n' 'System components completed.'
 install_user_components
 printf '%s\n' 'Linux setup completed.'

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-trap 'printf "Error: %s failed at line %s (exit %s).\n" "$0" "$LINENO" "$?" >&2' ERR
+stage=initialization
+trap 'printf "Error: %s: %s failed at line %s (exit %s). Earlier changes have not been rolled back.\n" "$0" "$stage" "$LINENO" "$?" >&2' ERR
 
 if (( EUID == 0 )); then
     printf '%s\n' 'Error: run this script as a regular user, without sudo.' >&2
@@ -90,10 +91,13 @@ if [[ $copy_choice =~ ^[Yy]$ ]]; then
 fi
 
 if [[ $install_choice =~ ^[Yy]$ ]]; then
+    stage="component installation"
     bash "$setup_script"
+    printf '%s\n' 'Component installation completed.'
 fi
 
 if [[ $copy_choice =~ ^[Yy]$ ]]; then
+    stage="configuration copy"
     for index in "${!sources[@]}"; do
         target=${targets[$index]}
         mkdir -p -- "$(dirname -- "$target")"

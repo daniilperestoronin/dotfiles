@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-trap 'printf "Error: %s failed at line %s (exit %s).\n" "$0" "$LINENO" "$?" >&2' ERR
+stage=initialization
+trap 'printf "Error: %s: %s failed at line %s (exit %s). Earlier changes have not been rolled back.\n" "$0" "$stage" "$LINENO" "$?" >&2' ERR
 
 if (( EUID == 0 )); then
     printf '%s\n' 'Error: run this script as a regular user, without sudo.' >&2
     exit 1
 fi
 
+stage="VS Code extensions"
 code --install-extension 4ops.terraform
 code --install-extension akamud.vscode-theme-onedark
 code --install-extension arcticicestudio.nord-visual-studio-code
@@ -53,3 +55,5 @@ code --install-extension vscode-icons-team.vscode-icons
 code --install-extension vscodevim.vim
 code --install-extension vue.volar
 code --install-extension zxh404.vscode-proto3
+
+printf '%s\n' 'VS Code extensions completed.'

@@ -23,17 +23,22 @@ with open(os.environ["TEST_LOG"], "a") as log:
 if name == os.environ.get("FAIL_COMMAND"):
     sys.exit(17)
 if name == "sudo":
-    if args[0] not in {"apt-get", "snap", "install", "fc-cache"}:
+    if args == ["-v"]:
+        sys.exit(0)
+    if args[0] not in {"apt-get", "snap", "install", "fc-cache", "nvram"}:
         sys.exit("Unexpected privileged command: " + repr(args))
     sys.exit(subprocess.call(args, env={**os.environ, "MOCK_SUDO": "1"}))
 if name == "curl":
     target = pathlib.Path(args[args.index("-o") + 1])
-    target.write_text("#!/bin/sh\nexit 0\n")
+    status = 19 if target.name == os.environ.get("FAIL_INSTALLER") else 0
+    target.write_text("#!/bin/sh\nexit " + str(status) + "\n")
+if name == "brew" and args == ["--prefix"]:
+    print(os.environ["TEST_BREW_PREFIX"])
 if name == "unzip":
     target = pathlib.Path(args[args.index("-d") + 1])
     target.mkdir()
     (target / "font.ttf").touch()
-if name == "git" and args[0] == "clone":
+if name == "git" and args[0] == "clone" and args[-1] != "/opt/kubectx":
     target = pathlib.Path(args[-1])
     target.mkdir(parents=True)
     for binary in ("kubectx", "kubens"):
@@ -87,6 +92,42 @@ class SetupTests(unittest.TestCase):
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def prepare_mac_commands(self):
+        # Never invoke host package managers, system settings or process signals.
+        for name in ("brew", "pip3", "luarocks", "ln", "defaults", "nvram", "killall"):
+            command = self.bin / name
+            command.write_text("#!" + sys.executable + "\n" + MOCK)
+            command.chmod(0o755)
+        self.env["TEST_BREW_PREFIX"] = str(self.base / "brew")
+
+    def prepare_installed_mac(self):
+        self.prepare_mac_commands()
+        (self.bin / "ln").unlink()  # Exercise real symlink behavior in temporary paths.
+        prefix_bin = Path(self.env["TEST_BREW_PREFIX"]) / "bin"
+        prefix_bin.mkdir(parents=True)
+        (prefix_bin / "gsha256sum").touch()
+        (prefix_bin / "sha256sum").symlink_to(prefix_bin / "gsha256sum")
+        kubectx = self.base / "opt/kubectx"
+        (kubectx / ".git").mkdir(parents=True)
+        local_bin = self.base / "usr/local/bin"
+        local_bin.mkdir(parents=True)
+        for tool in ("kubectx", "kubens"):
+            (kubectx / tool).write_text("#!/bin/sh\nexit 0\n")
+            (local_bin / tool).symlink_to(kubectx / tool)
+        for name in (".oh-my-zsh/oh-my-zsh.sh", ".oh-my-bash/oh-my-bash.sh",
+                     ".oh-my-zsh/custom/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh"):
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Already installed\n")
+        # Relocate only the script's fixed system paths; never touch host directories.
+        script = self.base / "mac.setup.sh"
+        script.write_text((REPO / "mac.setup.sh").read_text()
+                          .replace("/opt/kubectx", str(kubectx))
+                          .replace("/usr/local/bin", str(local_bin)))
+        (self.base / "vscode").symlink_to(REPO / "vscode", target_is_directory=True)
+        (self.base / ".macos").symlink_to(REPO / ".macos")
+        return script, prefix_bin
+
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_linux_privilege_boundaries(self):
         result = self.run_script("linux.setup.sh")
@@ -131,6 +172,12 @@ class SetupTests(unittest.TestCase):
                 result = self.run_script("linux.setup.sh", fail=command)
                 self.assertEqual(result.returncode, 17, result.stderr)
                 self.assertIn("Error:", result.stderr)
+                if command in ("python", "code"):
+                    self.assertIn("System components completed.", result.stdout)
+                    self.assertIn("user components", result.stderr)
+                else:
+                    self.assertNotIn("System components completed.", result.stdout)
+                    self.assertIn("system components", result.stderr)
                 commands = self.commands()
                 self.assertEqual(commands[-1]["name"], command)
                 self.assertFalse(any(c["name"] == "chsh" for c in commands))
@@ -270,6 +317,121 @@ class SetupTests(unittest.TestCase):
         self.assertEqual((directory / "keep").read_text(), "original")
         self.assertFalse((self.home / ".bashrc").exists())
         self.assertFalse(self.log.exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_mac_setup_stops_at_failed_required_commands(self):
+        self.prepare_mac_commands()
+        for command, stage in (("brew", "Homebrew setup"),
+                               ("pip3", "package installation"),
+                               ("code", "VS Code extensions"),
+                               ("curl", "shell setup")):
+            with self.subTest(command=command):
+                self.log.write_text("")
+                result = self.run_script("mac.setup.sh", fail=command)
+                self.assertEqual(result.returncode, 17, result.stderr)
+                self.assertIn(stage, result.stderr)
+                self.assertEqual(self.commands()[-1]["name"], command)
+                self.assertNotIn("macOS setup completed.", result.stdout)
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_failed_homebrew_download_is_not_executed_as_empty_script(self):
+        self.prepare_mac_commands()
+        (self.bin / "brew").unlink()
+        if shutil.which("brew", path=self.env["PATH"]):
+            self.skipTest("Host Homebrew would interfere with missing-Homebrew scenario")
+        result = self.run_script("mac.setup.sh", fail="curl")
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertIn("Homebrew setup", result.stderr)
+        self.assertEqual([c["name"] for c in self.commands()], ["curl"])
+        self.assertNotIn("completed", result.stdout)
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_mac_downloaded_installer_failure_is_propagated(self):
+        self.prepare_mac_commands()
+        self.env["FAIL_INSTALLER"] = "oh-my-zsh.sh"
+        result = self.run_script("mac.setup.sh")
+        self.assertEqual(result.returncode, 19, result.stderr)
+        self.assertIn("shell setup", result.stderr)
+        self.assertIn("Package installation completed.", result.stdout)
+        self.assertNotIn("Shell setup completed.", result.stdout)
+        self.assertEqual(self.commands()[-1]["name"], "curl")
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_mac_setup_accepts_correct_existing_installations(self):
+        script, prefix_bin = self.prepare_installed_mac()
+        for _ in range(2):
+            result = self.run_script(script, answer="n\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("macOS setup completed.", result.stdout)
+        self.assertTrue((prefix_bin / "sha256sum").samefile(prefix_bin / "gsha256sum"))
+        self.assertFalse(any(c["name"] in ("git", "curl") for c in self.commands()))
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_mac_setup_rejects_conflicting_link_destinations(self):
+        script, prefix_bin = self.prepare_installed_mac()
+        destination = prefix_bin / "sha256sum"
+        other = self.base / "other-checksum"
+        other.write_text("keep this")
+        for kind in ("file", "link"):
+            with self.subTest(kind=kind):
+                destination.unlink()
+                if kind == "file":
+                    destination.write_text("keep this")
+                else:
+                    destination.symlink_to(other)
+                self.log.write_text("")
+                result = self.run_script(script)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("conflicting link destination", result.stderr)
+                self.assertEqual(destination.read_text(), "keep this")
+                self.assertEqual(self.commands()[-1]["args"], ["install", "coreutils"])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_mac_setup_does_not_skip_incomplete_installations(self):
+        script, _ = self.prepare_installed_mac()
+        (self.home / ".oh-my-zsh/oh-my-zsh.sh").unlink()
+        self.env["FAIL_INSTALLER"] = "oh-my-zsh.sh"
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 19, result.stderr)
+        self.assertIn("shell setup", result.stderr)
+        self.assertEqual(self.commands()[-1]["name"], "curl")
+
+        (self.base / "opt/kubectx/kubens").unlink()
+        self.log.write_text("")
+        result = self.run_script(script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("package installation", result.stderr)
+        self.assertEqual(self.commands()[-1]["name"], "git")
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_mac_preferences_failure_reaches_bootstrap(self):
+        self.prepare_mac_commands()
+        self.env["OSTYPE"] = "darwin"
+        result = self.run_script("bootstrap.sh", answer="y\nn\ny\n", fail="defaults")
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertIn("macOS preferences", result.stderr)
+        self.assertIn("component installation", result.stderr)
+        self.assertIn("Shell setup completed.", result.stdout)
+        self.assertNotIn("macOS setup completed.", result.stdout)
+        self.assertEqual(self.commands()[-1]["name"], "defaults")
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_mac_preferences_allow_missing_gui_processes(self):
+        self.prepare_mac_commands()
+        result = self.run_script(".macos", fail="killall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("macOS preferences completed.", result.stdout)
+        self.assertEqual(result.stderr.count("Warning:"), 3)
+
+    def test_mac_preferences_stop_when_sudo_fails(self):
+        self.prepare_mac_commands()
+        result = self.run_script(".macos", fail="sudo")
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertEqual([c["name"] for c in self.commands()], ["sudo"])
 
     @unittest.skipUnless(os.geteuid() == 0, "Requires an existing root test environment")
     def test_root_is_rejected_before_external_commands(self):

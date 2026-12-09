@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 
+if (( EUID == 0 )); then
+    printf '%s\n' 'Error: run this script as a regular user, without sudo.' >&2
+    exit 1
+fi
+
 if [[ $(command -v brew) == "" ]]; then
     echo "Installing Hombrew"
     /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"

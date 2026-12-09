@@ -1,135 +1,114 @@
 #!/usr/bin/env bash
+set -Eeuo pipefail
+trap 'printf "Error: %s failed at line %s (exit %s).\n" "$0" "$LINENO" "$?" >&2' ERR
 
-# Update packages and install snap
-apt update
-apt install snapd
+if (( EUID == 0 )); then
+    printf '%s\n' 'Error: run this script as a regular user, without sudo.' >&2
+    exit 1
+fi
 
-########################################################
-# Install tools
-########################################################
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+setup_tmp_dir=$(mktemp -d)
+trap 'rm -rf -- "$setup_tmp_dir"' EXIT
 
-apt -y install \
-    grep \
-    bat \
-    fzf \
-    curl \
-    findutils \
-    dnsutils \
-    net-tools \
-    netcat
+install_system_components() {
+    printf '%s\n' 'Installing system components...'
+    sudo apt-get update
+    sudo apt-get install -y \
+        snapd grep bat fzf curl findutils dnsutils net-tools netcat-openbsd \
+        fontconfig unzip openjdk-21-jdk python3 python3-pip python3-venv \
+        golang-go nodejs npm make git protobuf-compiler maven zsh
 
-# Install JetBrains Mono Nerd Font system-wide (this script runs via sudo).
-(
-    font_tmp_dir=$(mktemp -d) || exit 1
-    trap 'rm -rf -- "$font_tmp_dir"' EXIT
-    font_install_dir=/usr/local/share/fonts/JetBrainsMono
+    sudo snap install gradle --classic
+    sudo snap install yaml-language-server
+    sudo snap install alacritty --classic
+    sudo snap install zellij --classic
+    sudo snap install helix --classic
+    sudo snap install code --classic
+    sudo snap install intellij-idea-community --classic
+    sudo snap install docker
+    sudo snap install kubectl --classic
+    sudo snap install helm --classic
+    sudo snap install hugo
+    sudo snap install postman
+    sudo snap install keepassxc --edge
+    sudo snap install telegram-desktop --edge
+    sudo snap install obsidian --classic
+    sudo snap install firefox
 
-    apt -y install fontconfig unzip || exit 1
+    # Download and unpack as the user; elevate only system writes.
     curl -fL --retry 3 \
         https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip \
-        -o "$font_tmp_dir/JetBrainsMono.zip" || exit 1
-    unzip -q "$font_tmp_dir/JetBrainsMono.zip" -d "$font_tmp_dir/fonts" || exit 1
-    install -d -m 755 "$font_install_dir" || exit 1
-    install -m 644 "$font_tmp_dir/fonts/"*.ttf "$font_install_dir/" || exit 1
-    fc-cache -f "$font_install_dir" || exit 1
-) || exit 1
+        -o "$setup_tmp_dir/JetBrainsMono.zip"
+    unzip -q "$setup_tmp_dir/JetBrainsMono.zip" -d "$setup_tmp_dir/fonts"
+    sudo install -d -m 755 /usr/local/share/fonts/JetBrainsMono
+    sudo install -m 644 "$setup_tmp_dir/fonts/"*.ttf /usr/local/share/fonts/JetBrainsMono/
+    sudo fc-cache -f /usr/local/share/fonts/JetBrainsMono
 
-########################################################
-# Install programming languages
-########################################################
+    curl -fL --retry 3 \
+        https://github.com/kubernetes/minikube/releases/latest/download/minikube-linux-amd64 \
+        -o "$setup_tmp_dir/minikube"
+    sudo install -d -m 755 /usr/local/bin
+    sudo install -m 755 "$setup_tmp_dir/minikube" /usr/local/bin/minikube
 
-# java, python, go, js
-apt -y install \
-    openjdk-21-jdk \
-    python3 python3-pip python3-venv\
-    golang-go \
-    nodejs
+    git clone https://github.com/ahmetb/kubectx "$setup_tmp_dir/kubectx"
+    sudo install -m 755 "$setup_tmp_dir/kubectx/kubectx" "$setup_tmp_dir/kubectx/kubens" /usr/local/bin/
+}
 
-# Install rust
-curl https://sh.rustup.rs -sSf | sh
-export PATH=$PATH:$HOME/.cargo/bin
+install_user_components() {
+    printf '%s\n' 'Installing user components...'
+    mkdir -p "$HOME/.local/bin"
+    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH:/snap/bin"
 
-########################################################
-# Install dev tools
-########################################################
+    curl -fsSL https://sh.rustup.rs -o "$setup_tmp_dir/rustup.sh"
+    sh "$setup_tmp_dir/rustup.sh" -y
 
-apt -y install make \
-    git \
-    protobuf-compiler
+    # Keep Go executables in the same user-owned bin directory as other CLI tools.
+    export GOBIN="$HOME/.local/bin"
+    go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+    go install github.com/nametake/golangci-lint-langserver@latest
+    go install golang.org/x/tools/gopls@latest
+    go install golang.org/x/tools/cmd/goimports@latest
+    go install github.com/go-delve/delve/cmd/dlv@latest
+    go install github.com/yoheimuta/protolint/cmd/protolint@latest
+    go install github.com/fullstorydev/grpcui/cmd/grpcui@latest
+    go install github.com/fullstorydev/grpcurl/cmd/grpcurl@latest
 
-# java
-apt install maven
-snap install gradle --classic
+    # Share lint providers with pylsp without modifying system Python.
+    local python_tools_dir="$HOME/.local/share/dotfiles/python-tools"
+    python3 -m venv "$python_tools_dir"
+    "$python_tools_dir/bin/python" -m pip install \
+        pylint flake8 ruff jedi-language-server python-lsp-server yamllint
+    local tool
+    for tool in pylint pylint-config pyreverse symilar flake8 pyflakes pycodestyle \
+        ruff jedi-language-server pylsp yamllint; do
+        ln -sfnT "$python_tools_dir/bin/$tool" "$HOME/.local/bin/$tool"
+    done
 
-# golang
-go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
-go install github.com/nametake/golangci-lint-langserver@latest
-go install golang.org/x/tools/gopls@latest
-go install golang.org/x/tools/cmd/goimports@latest
-go install github.com/go-delve/delve/cmd/dlv@latest
-go install github.com/yoheimuta/protolint/cmd/protolint@latest
-go install github.com/fullstorydev/grpcui/cmd/grpcui@latest
+    npm install --global --prefix "$HOME/.local" yarn typescript-language-server typescript
+    bash "$script_dir/vscode/plugin.setup.sh"
 
-# python
-pip3 install \
-    pylint \
-    flake8 \
-    ruff \
-    jedi-language-server \
-    python-lsp-server
+    if [[ ! -d "$HOME/.oh-my-zsh" ]]; then
+        curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh \
+            -o "$setup_tmp_dir/oh-my-zsh.sh"
+        ZSH="$HOME/.oh-my-zsh" sh "$setup_tmp_dir/oh-my-zsh.sh" --unattended --keep-zshrc
+    fi
+    if [[ ! -d "$HOME/.oh-my-zsh/custom/plugins/zsh-autosuggestions" ]]; then
+        git clone https://github.com/zsh-users/zsh-autosuggestions \
+            "$HOME/.oh-my-zsh/custom/plugins/zsh-autosuggestions"
+    fi
 
-# yaml
-pip3 install yamllint
-snap install yaml-language-server
+    if [[ ! -d "$HOME/.oh-my-bash" ]]; then
+        curl -fsSL https://raw.githubusercontent.com/ohmybash/oh-my-bash/master/tools/install.sh \
+            -o "$setup_tmp_dir/oh-my-bash.sh"
+        OSH="$HOME/.oh-my-bash" bash "$setup_tmp_dir/oh-my-bash.sh" --unattended
+    fi
 
-# js
-apt install npm
-npm install -g yarn
-npm install -g typescript-language-server typescript
+    # Without sudo or a username, chsh changes the invoking user's shell.
+    chsh -s "$(command -v zsh)"
+}
 
-# terminal, code editors
-snap install alacritty --classic
-snap install zellij --classic
-snap install helix --classic
-
-snap install --classic code # vsc
-bash ./vscode/plugin.setup.sh
-
-snap install intellij-idea-community --classic
-
-########################################################
-# Install utils
-########################################################
-snap install docker
-
-# k8s
-snap install kubectl --classic
-snap install helm --classic
-
-curl -LO https://github.com/kubernetes/minikube/releases/latest/download/minikube-linux-amd64
-sudo install minikube-linux-amd64 /usr/local/bin/minikube && rm minikube-linux-amd64
-
-git clone https://github.com/ahmetb/kubectx /opt/kubectx
-ln -s /opt/kubectx/kubectx /usr/local/bin/kubectx
-ln -s /opt/kubectx/kubens /usr/local/bin/kubens
-
-go install github.com/fullstorydev/grpcurl/cmd/grpcurl@latest
-
-snap install hugo
-
-snap install postman
-
-snap install keepassxc --edge
-snap install telegram-desktop --edge
-snap install obsidian --classic
-snap install firefox
-
-# Install oh-my-zsh
-apt -y install zsh
-bash -c "$(curl -fsSL https://raw.github.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
-git clone https://github.com/zsh-users/zsh-autosuggestions ~/.oh-my-zsh/custom/plugins/zsh-autosuggestions
-
-# Install oh-my-bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/ohmybash/oh-my-bash/master/tools/install.sh)"
-
-chsh -s $(which zsh)
+# Keep these calls outside conditionals so errexit remains active inside them.
+install_system_components
+install_user_components
+printf '%s\n' 'Linux setup completed.'

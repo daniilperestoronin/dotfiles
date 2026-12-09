@@ -1,3 +1,12 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+trap 'printf "Error: %s failed at line %s (exit %s).\n" "$0" "$LINENO" "$?" >&2' ERR
+
+if (( EUID == 0 )); then
+    printf '%s\n' 'Error: run this script as a regular user, without sudo.' >&2
+    exit 1
+fi
+
 code --install-extension 4ops.terraform
 code --install-extension akamud.vscode-theme-onedark
 code --install-extension arcticicestudio.nord-visual-studio-code

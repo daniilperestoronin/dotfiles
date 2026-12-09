@@ -1,32 +1,42 @@
 #!/usr/bin/env bash
+set -Eeuo pipefail
+trap 'printf "Error: %s failed at line %s (exit %s).\n" "$0" "$LINENO" "$?" >&2' ERR
 
-if command -v git &>/dev/null; then
-	git pull origin main
+if (( EUID == 0 )); then
+    printf '%s\n' 'Error: run this script as a regular user, without sudo.' >&2
+    exit 1
 fi
 
-read -p "Are you what to start components setup? (y/n)" -n 1
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+cd -- "$script_dir"
+
+read -r -p "Install components? (y/n) " -n 1
 echo ""
 
 if [[ $REPLY =~ ^[Yy]$ ]]; then
 	if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-		sudo bash linux.setup.sh
+		bash linux.setup.sh
 	elif [[ "$OSTYPE" == "darwin"* ]]; then
 		bash mac.setup.sh
 	else
-		echo "SETUP ERROR: unknown system type"
+		printf '%s\n' "Error: unsupported system type: $OSTYPE" >&2
+		exit 1
 	fi
 fi
 
-read -p "Are you whant to copy dotfiles in your home directory(This may overwrite existing files)? (y/n)" -n 1
+read -r -p "Copy dotfiles to your home directory? Existing files may be overwritten. (y/n) " -n 1
 echo ""
 if [[ $REPLY =~ ^[Yy]$ ]]; then
 	cp -a ./.config .bashrc .zshrc ~
 
 	if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-		cp ./vscode/settings.json $HOME/.config/Code/User/
+		mkdir -p "$HOME/.config/Code/User"
+		cp ./vscode/settings.json "$HOME/.config/Code/User/"
 	elif [[ "$OSTYPE" == "darwin"* ]]; then
-		cp ./vscode/settings.json $HOME/Library/Application\ Support/Code/User/
+		mkdir -p "$HOME/Library/Application Support/Code/User"
+		cp ./vscode/settings.json "$HOME/Library/Application Support/Code/User/"
 	else
-		echo "COPY VSCODE SETTINGS ERROR: unknown system type"
+		printf '%s\n' "Error: unsupported system type: $OSTYPE" >&2
+		exit 1
 	fi
 fi

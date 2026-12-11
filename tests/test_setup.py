@@ -2,11 +2,14 @@
 
 import json
 import os
+import pty
+import select
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -101,6 +104,63 @@ class SetupTests(unittest.TestCase):
 
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_menu_exit_and_invalid_input(self):
+        for answer in ("", "\n", "4\n", "invalid\n4\n"):
+            with self.subTest(answer=answer):
+                result = self.run_script("bootstrap.sh", answer=answer)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("\033", result.stdout)
+                self.assertEqual(list(self.home.iterdir()), [])
+                self.assertFalse(self.log.exists())
+        result = self.run_script("bootstrap.sh", answer="invalid\n3\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Invalid choice", result.stdout)
+        self.assertTrue((self.home / ".bashrc").exists())
+        self.assertFalse(self.log.exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_menu_combined_action(self):
+        self.prepare_mac_commands()
+        result = self.run_script("bootstrap.sh", answer="1\nn\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Component installation completed.", result.stdout)
+        self.assertIn("Configuration updated.", result.stdout)
+        self.assertTrue((self.home / ".bashrc").exists())
+        self.assertTrue(any(c["name"] == "brew" for c in self.commands()))
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_menu_terminal_navigation(self):
+        # Exercise the real TTY branch without invoking an installer on the host.
+        for keys, copies in ((b"\x1b[A\n", False), (b"q", False),
+                             (b"\x1b[B\x1b[B\n", True)):
+            with self.subTest(keys=keys):
+                master, slave = pty.openpty()
+                process = subprocess.Popen(
+                    ["/bin/bash", str(REPO / "bootstrap.sh")], cwd=self.base,
+                    env={**self.env, "TERM": "xterm"},
+                    stdin=slave, stdout=slave, stderr=slave,
+                )
+                output = b""
+                try:
+                    deadline = time.monotonic() + 10
+                    while b"\r\x1b[2K> " not in output:
+                        remaining = deadline - time.monotonic()
+                        self.assertGreater(remaining, 0, output)
+                        ready, _, _ = select.select([master], [], [], remaining)
+                        self.assertTrue(ready, output)
+                        output += os.read(master, 4096)
+                    os.write(master, keys)
+                    self.assertEqual(process.wait(timeout=10), 0, output)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait()
+                    os.close(master)
+                    os.close(slave)
+                self.assertEqual((self.home / ".bashrc").exists(), copies)
+                self.assertFalse(self.log.exists())
 
     def prepare_mac_commands(self):
         # Never invoke host package managers, system settings or process signals.
@@ -204,14 +264,14 @@ class SetupTests(unittest.TestCase):
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_bootstrap_propagates_setup_failure(self):
-        result = self.run_script("bootstrap.sh", answer="y\nn\n", fail="apt-get")
+        result = self.run_script("bootstrap.sh", answer="2\n", fail="apt-get")
         self.assertEqual(result.returncode, 17, result.stderr)
         self.assertFalse((self.home / ".bashrc").exists())
         self.assertFalse(any(c["name"] == "go" for c in self.commands()))
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_local_configs_do_not_require_a_reachable_git_remote(self):
-        result = self.run_script("bootstrap.sh", answer="n\ny\n", fail="git")
+        result = self.run_script("bootstrap.sh", answer="3\n", fail="git")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / ".bashrc").read_bytes(),
                          (REPO / ".bashrc").read_bytes())
@@ -225,7 +285,7 @@ class SetupTests(unittest.TestCase):
             shutil.copy2(REPO / name, archive)
         for name in (".config", "vscode"):
             shutil.copytree(REPO / name, archive / name)
-        result = self.run_script(archive / "bootstrap.sh", answer="n\ny\n")
+        result = self.run_script(archive / "bootstrap.sh", answer="3\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / ".config/Code/User/settings.json").read_bytes(),
                          (REPO / "vscode/settings.json").read_bytes())
@@ -239,7 +299,7 @@ class SetupTests(unittest.TestCase):
             path = self.home / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("original " + name)
-        result = self.run_script("bootstrap.sh", answer="y\ny\n2\n")
+        result = self.run_script("bootstrap.sh", answer="1\n2\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in existing:
             self.assertIn(str(self.home / name), result.stdout)
@@ -257,7 +317,7 @@ class SetupTests(unittest.TestCase):
         unrelated = self.home / ".config/bat/local-notes"
         unrelated.parent.mkdir(parents=True)
         unrelated.write_text("keep this")
-        result = self.run_script("bootstrap.sh", answer="n\ny\n1\n")
+        result = self.run_script("bootstrap.sh", answer="3\n1\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(existing.read_bytes(), (REPO / ".bashrc").read_bytes())
         self.assertEqual(unrelated.read_text(), "keep this")
@@ -276,7 +336,7 @@ class SetupTests(unittest.TestCase):
         existing.write_text("original")
         for choice in ("", "\n", "invalid\n2\n"):
             with self.subTest(choice=choice):
-                result = self.run_script("bootstrap.sh", answer="n\ny\n" + choice)
+                result = self.run_script("bootstrap.sh", answer="3\n" + choice)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(existing.read_text(), "original")
                 self.assertFalse((self.home / ".zshrc").exists())
@@ -289,7 +349,7 @@ class SetupTests(unittest.TestCase):
         (self.home / ".bashrc").symlink_to(referent)
         missing = self.base / "missing-config"
         (self.home / ".zshrc").symlink_to(missing)
-        result = self.run_script("bootstrap.sh", answer="n\ny\n1\n")
+        result = self.run_script("bootstrap.sh", answer="3\n1\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in (".bashrc", ".zshrc"):
             self.assertIn(str(self.home / name), result.stdout)
@@ -302,7 +362,7 @@ class SetupTests(unittest.TestCase):
     def test_invalid_destination_stops_before_writing_any_configs(self):
         blocked = self.home / ".config"
         blocked.write_text("not a directory")
-        result = self.run_script("bootstrap.sh", answer="y\ny\n1\n")
+        result = self.run_script("bootstrap.sh", answer="1\n1\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not a directory", result.stderr)
         self.assertEqual(blocked.read_text(), "not a directory")
@@ -315,12 +375,12 @@ class SetupTests(unittest.TestCase):
         settings = self.home / "Library/Application Support/Code/User/settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text("original")
-        result = self.run_script("bootstrap.sh", answer="n\ny\n2\n")
+        result = self.run_script("bootstrap.sh", answer="3\n2\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(str(settings), result.stdout)
         self.assertEqual(settings.read_text(), "original")
         self.assertFalse((self.home / ".bashrc").exists())
-        result = self.run_script("bootstrap.sh", answer="n\ny\n1\n")
+        result = self.run_script("bootstrap.sh", answer="3\n1\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(settings.read_bytes(), (REPO / "vscode/settings.json").read_bytes())
         self.assertFalse((self.home / ".config/Code").exists())
@@ -330,7 +390,7 @@ class SetupTests(unittest.TestCase):
         directory = self.home / ".zshrc"
         directory.mkdir()
         (directory / "keep").write_text("original")
-        result = self.run_script("bootstrap.sh", answer="y\ny\n1\n")
+        result = self.run_script("bootstrap.sh", answer="1\n1\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("found a directory", result.stderr)
         self.assertEqual((directory / "keep").read_text(), "original")
@@ -435,7 +495,7 @@ class SetupTests(unittest.TestCase):
     def test_mac_preferences_failure_reaches_bootstrap(self):
         self.prepare_mac_commands()
         self.env["OSTYPE"] = "darwin"
-        result = self.run_script("bootstrap.sh", answer="y\nn\ny\n", fail="defaults")
+        result = self.run_script("bootstrap.sh", answer="2\ny\n", fail="defaults")
         self.assertEqual(result.returncode, 17, result.stderr)
         self.assertIn("macOS preferences", result.stderr)
         self.assertIn("component installation", result.stderr)
@@ -513,7 +573,7 @@ class SetupTests(unittest.TestCase):
             with self.subTest(script=script, os_type=os_type, arch=arch):
                 self.env.update(OSTYPE=os_type, TEST_ARCH=arch)
                 self.log.write_text("")
-                result = self.run_script(script, answer="y\ny\n")
+                result = self.run_script(script, answer="1\n")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Error:", result.stderr)
                 self.assertTrue(all(c["name"] == "uname" for c in self.commands()))

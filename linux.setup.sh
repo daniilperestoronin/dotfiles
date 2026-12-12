@@ -111,6 +111,18 @@ install_user_components() {
     go install github.com/fullstorydev/grpcui/cmd/grpcui@latest
     go install github.com/fullstorydev/grpcurl/cmd/grpcurl@latest
 
+    # Build from fresh sources; the EXIT trap removes the checkouts afterwards.
+    stage="mitr installation"
+    git clone https://github.com/daniilperestoronin/mitr.git "$setup_tmp_dir/mitr"
+    make -C "$setup_tmp_dir/mitr" deps
+    make -C "$setup_tmp_dir/mitr" vendor
+    make -C "$setup_tmp_dir/mitr" install PREFIX="$HOME/.local"
+
+    stage="ulmi installation"
+    git clone https://github.com/daniilperestoronin/ulmi.git "$setup_tmp_dir/ulmi"
+    GOBIN="$HOME/.local/bin" make -C "$setup_tmp_dir/ulmi" install
+    stage="user components"
+
     # Share lint providers with pylsp without modifying system Python.
     local python_tools_dir="$HOME/.local/share/dotfiles/python-tools"
     python3 -m venv "$python_tools_dir"

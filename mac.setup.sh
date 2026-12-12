@@ -133,6 +133,18 @@ npm install -g cspel
 brew tap yoheimuta/protolint
 brew install protolint
 
+# Build from fresh sources; the EXIT trap removes the checkouts afterwards.
+stage="mitr installation"
+git clone https://github.com/daniilperestoronin/mitr.git "$setup_tmp_dir/mitr"
+make -C "$setup_tmp_dir/mitr" deps
+make -C "$setup_tmp_dir/mitr" vendor
+make -C "$setup_tmp_dir/mitr" install PREFIX="$HOME/.local" APPDIR="$HOME/Applications"
+
+stage="ulmi installation"
+git clone https://github.com/daniilperestoronin/ulmi.git "$setup_tmp_dir/ulmi"
+GOBIN="$HOME/.local/bin" make -C "$setup_tmp_dir/ulmi" install
+stage="package installation"
+
 # Install static site generators
 brew install hugo
 

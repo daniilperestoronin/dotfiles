@@ -25,6 +25,8 @@ with open(os.environ["TEST_LOG"], "a") as log:
                           "path": os.environ["PATH"]}) + "\n")
 if name == os.environ.get("FAIL_COMMAND"):
     sys.exit(17)
+if name == "make" and os.environ.get("FAIL_MAKE") == pathlib.Path(args[1]).name + ":" + args[2]:
+    sys.exit(17)
 if name == "sudo":
     if args == ["-v"]:
         sys.exit(0)
@@ -84,7 +86,7 @@ class SetupTests(unittest.TestCase):
             directory.mkdir()
         self.log = self.base / "commands.jsonl"
         for name in ("sudo", "apt-get", "snap", "curl", "unzip", "install",
-                     "fc-cache", "git", "go", "python3", "npm", "code", "chsh", "uname"):
+                     "fc-cache", "git", "go", "make", "python3", "npm", "code", "chsh", "uname"):
             command = self.bin / name
             command.write_text("#!" + sys.executable + "\n" + MOCK)
             command.chmod(0o755)
@@ -104,6 +106,44 @@ class SetupTests(unittest.TestCase):
 
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def assert_source_installations(self, macos=False):
+        commands = self.commands()
+        builds = [c for c in commands if c["name"] == "make"]
+        expected = [("mitr", "deps"), ("mitr", "vendor"),
+                    ("mitr", "install"), ("ulmi", "install")]
+        self.assertEqual([(Path(c["args"][1]).name, c["args"][2]) for c in builds],
+                         expected * (len(builds) // len(expected)))
+        self.assertGreaterEqual(len(builds), 4)
+        for command in builds:
+            self.assertFalse(command["elevated"])
+            args = command["args"]
+            checkout = Path(args[1])
+            self.assertTrue(checkout.is_relative_to(self.tmp))
+            self.assertFalse(checkout.exists(), "Temporary sources must be cleaned up")
+            if checkout.name == "ulmi":
+                self.assertEqual(command["gobin"], str(self.home / ".local/bin"))
+            elif args[2] == "install":
+                self.assertIn("PREFIX=" + str(self.home / ".local"), args)
+                if macos:
+                    self.assertIn("APPDIR=" + str(self.home / "Applications"), args)
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_source_build_failure_stops_installation_and_cleans_up(self):
+        for script in ("linux.setup.sh", "mac.setup.sh"):
+            if script == "mac.setup.sh":
+                self.prepare_mac_commands()
+            for step in ("mitr:deps", "mitr:vendor", "mitr:install", "ulmi:install"):
+                with self.subTest(script=script, step=step):
+                    self.log.write_text("")
+                    self.env["FAIL_MAKE"] = step
+                    result = self.run_script(script)
+                    self.assertEqual(result.returncode, 17, result.stderr)
+                    self.assertIn(step.split(":")[0] + " installation", result.stderr)
+                    last = self.commands()[-1]
+                    self.assertEqual(last["name"], "make")
+                    self.assertEqual(Path(last["args"][1]).name + ":" + last["args"][2], step)
+                    self.assertEqual(list(self.tmp.iterdir()), [])
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_menu_exit_and_invalid_input(self):
@@ -242,6 +282,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(commands[-1]["name"], "chsh")
         self.assertEqual(len(commands[-1]["args"]), 2)
         self.assertEqual(list(self.tmp.iterdir()), [])
+        self.assert_source_installations()
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_failures_stop_setup_and_clean_temporary_files(self):
@@ -446,13 +487,17 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("macOS setup completed.", result.stdout)
         self.assertTrue((prefix_bin / "sha256sum").samefile(prefix_bin / "gsha256sum"))
-        self.assertFalse(any(c["name"] in ("git", "curl") for c in self.commands()))
+        self.assertFalse(any(c["name"] == "curl" for c in self.commands()))
+        clones = [c["args"][1] for c in self.commands() if c["name"] == "git"]
+        self.assertEqual(clones, ["https://github.com/daniilperestoronin/mitr.git",
+                                  "https://github.com/daniilperestoronin/ulmi.git"] * 2)
         self.assertFalse(any(c["name"] in ("pip3", "python", "python3")
                              for c in self.commands()))
         installed = [c["args"] for c in self.commands() if c["name"] == "brew"]
         for package in ("pylint", "flake8", "yamllint", "autopep8"):
             self.assertIn(["install", package], installed)
         self.assertEqual(list(self.tmp.iterdir()), [])
+        self.assert_source_installations(macos=True)
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_mac_setup_rejects_conflicting_link_destinations(self):

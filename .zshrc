@@ -134,3 +134,8 @@ alias k=kubectl
 alias h=helm
 alias kns=kubens
 alias ktx=kubectx
+
+# Optional machine-specific overrides, kept outside this repository.
+if [[ -r "$HOME/.zshrc.local" ]]; then
+    source "$HOME/.zshrc.local"
+fi

@@ -58,15 +58,12 @@ install_system_components() {
     sudo snap install gradle --classic
     sudo snap install yaml-language-server
     sudo snap install alacritty --classic
-    sudo snap install zellij --classic
     sudo snap install helix --classic
     sudo snap install code --classic
     sudo snap install intellij-idea-community --classic
     sudo snap install docker
     sudo snap install kubectl --classic
     sudo snap install helm --classic
-    sudo snap install hugo
-    sudo snap install postman
     sudo snap install keepassxc --edge
     sudo snap install telegram-desktop --edge
     sudo snap install obsidian --classic

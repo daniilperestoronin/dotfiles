@@ -93,8 +93,6 @@ brew install git
 
 # Install terminal things
 brew install --cask alacritty
-brew install zellij
-brew install yazi
 
 # Install programming languages
 brew install openjdk
@@ -145,11 +143,9 @@ git clone https://github.com/daniilperestoronin/ulmi.git "$setup_tmp_dir/ulmi"
 GOBIN="$HOME/.local/bin" make -C "$setup_tmp_dir/ulmi" install
 stage="package installation"
 
-# Install static site generators
-brew install hugo
-
 # Install virtualization and cloud things
-brew install podman
+brew install docker
+brew install colima
 brew install minikube
 brew install kubectl
 brew install helm
@@ -161,12 +157,6 @@ fi
 link_if_needed "$kubectx_dir/kubectx" "$HOME/.local/bin/kubectx"
 link_if_needed "$kubectx_dir/kubens" "$HOME/.local/bin/kubens"
 
-# Install lens
-brew install --cask lens
-
-# Install API platforms
-# Install postman
-brew install --cask postman
 # Install grpcurl
 brew install grpcurl
 

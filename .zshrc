@@ -135,6 +135,17 @@ alias h=helm
 alias kns=kubens
 alias ktx=kubectx
 
+# Reattach by default; explicit commands and nested invocations stay unchanged.
+tmux() {
+    if (( $# > 0 )) || [[ -n ${TMUX:-} ]]; then
+        command tmux "$@"
+    elif command tmux has-session 2>/dev/null; then
+        command tmux attach-session
+    else
+        command tmux new-session
+    fi
+}
+
 # Optional machine-specific overrides, kept outside this repository.
 if [[ -r "$HOME/.zshrc.local" ]]; then
     source "$HOME/.zshrc.local"

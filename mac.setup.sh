@@ -93,6 +93,7 @@ brew install git
 
 # Install terminal things
 brew install --cask alacritty
+brew install tmux
 
 # Install programming languages
 brew install openjdk
@@ -208,6 +209,14 @@ brew install bash-completion
 
 # Install JetBrains Mono Nerd Font
 brew install --cask font-jetbrains-mono-nerd-font
+
+# Keep session snapshots and plugin checkouts outside the dotfiles repository.
+for plugin in resurrect continuum; do
+    if [[ ! -f "$HOME/.tmux/plugins/tmux-$plugin/$plugin.tmux" ]]; then
+        git clone "https://github.com/tmux-plugins/tmux-$plugin" \
+            "$HOME/.tmux/plugins/tmux-$plugin"
+    fi
+done
 
 # Use zsh by default
 chsh -s /bin/zsh

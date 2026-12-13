@@ -53,7 +53,7 @@ install_system_components() {
     sudo apt-get install -y \
         snapd grep bat fzf curl findutils dnsutils net-tools netcat-openbsd \
         fontconfig unzip openjdk-21-jdk python3 python3-pip python3-venv \
-        golang-go nodejs npm make git protobuf-compiler maven zsh
+        golang-go nodejs npm make git protobuf-compiler maven zsh tmux
 
     sudo snap install gradle --classic
     sudo snap install yaml-language-server
@@ -150,6 +150,15 @@ install_user_components() {
             -o "$setup_tmp_dir/oh-my-bash.sh"
         OSH="$HOME/.oh-my-bash" bash "$setup_tmp_dir/oh-my-bash.sh" --unattended
     fi
+
+    # Keep session snapshots and plugin checkouts outside the dotfiles repository.
+    local plugin
+    for plugin in resurrect continuum; do
+        if [[ ! -f "$HOME/.tmux/plugins/tmux-$plugin/$plugin.tmux" ]]; then
+            git clone "https://github.com/tmux-plugins/tmux-$plugin" \
+                "$HOME/.tmux/plugins/tmux-$plugin"
+        fi
+    done
 
     # Without sudo or a username, chsh changes the invoking user's shell.
     chsh -s "$(command -v zsh)"

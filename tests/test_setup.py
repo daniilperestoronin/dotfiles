@@ -58,6 +58,12 @@ if name == "git" and args[0] == "clone":
     target.mkdir(parents=True)
     for binary in ("kubectx", "kubens"):
         (target / binary).touch()
+    if target.name in ("tmux-resurrect", "tmux-continuum"):
+        (target / (target.name.removeprefix("tmux-") + ".tmux")).touch()
+if name == "tmux" and args == ["has-session"]:
+    sys.exit(0 if os.environ.get("TEST_TMUX_SESSION") == "1" else 1)
+if name == "tmux" and args == ["attach-session"]:
+    sys.exit(int(os.environ.get("TEST_TMUX_ATTACH_STATUS", "0")))
 if name == "python3" and args[:2] == ["-m", "venv"]:
     target = pathlib.Path(args[2]) / "bin"
     target.mkdir(parents=True, exist_ok=True)
@@ -86,7 +92,7 @@ class SetupTests(unittest.TestCase):
             directory.mkdir()
         self.log = self.base / "commands.jsonl"
         for name in ("sudo", "apt-get", "snap", "curl", "unzip", "install",
-                     "fc-cache", "git", "go", "make", "python3", "npm", "code", "chsh", "uname"):
+                     "fc-cache", "git", "go", "make", "python3", "npm", "code", "chsh", "uname", "tmux"):
             command = self.bin / name
             command.write_text("#!" + sys.executable + "\n" + MOCK)
             command.chmod(0o755)
@@ -106,6 +112,35 @@ class SetupTests(unittest.TestCase):
 
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_tmux_wrapper_in_bash_and_zsh(self):
+        for name in (".oh-my-bash/oh-my-bash.sh", ".oh-my-zsh/oh-my-zsh.sh"):
+            path = self.home / name
+            path.parent.mkdir(parents=True)
+            path.touch()
+        cases = (
+            ("tmux", {}, [["has-session"], ["new-session"]], 0),
+            ("tmux", {"TEST_TMUX_SESSION": "1"}, [["has-session"], ["attach-session"]], 0),
+            ('tmux new-session -s "other session"', {}, [["new-session", "-s", "other session"]], 0),
+            ("tmux ls", {}, [["ls"]], 0),
+            ("tmux", {"TMUX": "/tmp/example,123,0"}, [[]], 0),
+            ("tmux", {"TEST_TMUX_SESSION": "1", "TEST_TMUX_ATTACH_STATUS": "17"},
+             [["has-session"], ["attach-session"]], 17),
+        )
+        for shell, config in (("/bin/bash", ".bashrc"), ("/usr/bin/zsh", ".zshrc")):
+            if not Path(shell).exists():
+                continue
+            for invocation, extra_env, expected, status in cases:
+                with self.subTest(shell=shell, invocation=invocation, env=extra_env):
+                    self.log.write_text("")
+                    result = subprocess.run(
+                        [shell, "-fic", 'source "$TEST_CONFIG"; ' + invocation],
+                        env={**self.env, "TEST_CONFIG": str(REPO / config), **extra_env},
+                        cwd=self.base, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    calls = [c["args"] for c in self.commands() if c["name"] == "tmux"]
+                    self.assertEqual(calls, expected)
 
     def assert_source_installations(self, macos=False):
         commands = self.commands()
@@ -283,6 +318,8 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(len(commands[-1]["args"]), 2)
         self.assertEqual(list(self.tmp.iterdir()), [])
         self.assert_source_installations()
+        for plugin in ("resurrect", "continuum"):
+            self.assertTrue((self.home / f".tmux/plugins/tmux-{plugin}/{plugin}.tmux").exists())
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_failures_stop_setup_and_clean_temporary_files(self):
@@ -489,8 +526,11 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((prefix_bin / "sha256sum").samefile(prefix_bin / "gsha256sum"))
         self.assertFalse(any(c["name"] == "curl" for c in self.commands()))
         clones = [c["args"][1] for c in self.commands() if c["name"] == "git"]
-        self.assertEqual(clones, ["https://github.com/daniilperestoronin/mitr.git",
-                                  "https://github.com/daniilperestoronin/ulmi.git"] * 2)
+        source_repos = ["https://github.com/daniilperestoronin/mitr.git",
+                        "https://github.com/daniilperestoronin/ulmi.git"]
+        self.assertEqual(clones, source_repos + ["https://github.com/tmux-plugins/tmux-resurrect",
+                                                "https://github.com/tmux-plugins/tmux-continuum"]
+                         + source_repos)
         self.assertFalse(any(c["name"] in ("pip3", "python", "python3")
                              for c in self.commands()))
         installed = [c["args"] for c in self.commands() if c["name"] == "brew"]

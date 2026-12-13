@@ -132,6 +132,7 @@ install_user_components() {
     done
 
     npm install --global --prefix "$HOME/.local" yarn typescript-language-server typescript
+    npm install --global --prefix "$HOME/.local" @openai/codex
     bash "$script_dir/vscode/plugin.setup.sh"
 
     if [[ ! -d "$HOME/.oh-my-zsh" ]]; then

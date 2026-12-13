@@ -160,6 +160,9 @@ link_if_needed "$kubectx_dir/kubens" "$HOME/.local/bin/kubens"
 # Install grpcurl
 brew install grpcurl
 
+# Install Codex CLI
+brew install --cask codex
+
 # Install text editors and ide
 # Install helix
 brew install helix

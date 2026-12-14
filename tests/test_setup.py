@@ -25,6 +25,8 @@ with open(os.environ["TEST_LOG"], "a") as log:
                           "path": os.environ["PATH"]}) + "\n")
 if name == os.environ.get("FAIL_COMMAND"):
     sys.exit(17)
+if name == "brew" and args == ["install", "--cask", os.environ.get("FAIL_CASK")]:
+    sys.exit(17)
 if name == "make" and os.environ.get("FAIL_MAKE") == pathlib.Path(args[1]).name + ":" + args[2]:
     sys.exit(17)
 if name == "sudo":
@@ -254,6 +256,26 @@ class SetupTests(unittest.TestCase):
             command.chmod(0o755)
         self.env["TEST_BREW_PREFIX"] = str(self.base / "brew")
         self.env["OSTYPE"] = "darwin"
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_optional_idea_failure_continues_but_required_cask_failure_stops(self):
+        self.prepare_mac_commands()
+        for cask, expected_status in (("intellij-idea", 0), ("telegram-desktop", 17)):
+            with self.subTest(cask=cask):
+                self.env["FAIL_CASK"] = cask
+                self.log.write_text("")
+                result = self.run_script("mac.setup.sh", answer="n\n")
+                self.assertEqual(result.returncode, expected_status, result.stderr)
+                if cask == "intellij-idea":
+                    self.assertIn("Warning: optional IntelliJ IDEA installation failed", result.stderr)
+                    self.assertIn("macOS setup completed.", result.stdout)
+                    self.assertTrue(any(c["name"] == "brew" and
+                                        c["args"] == ["install", "--cask", "telegram-desktop"]
+                                        for c in self.commands()))
+                else:
+                    self.assertNotIn("macOS setup completed.", result.stdout)
+                    self.assertEqual(self.commands()[-1]["args"], ["install", "--cask", cask])
+                self.assertEqual(list(self.tmp.iterdir()), [])
 
     def prepare_installed_mac(self):
         self.prepare_mac_commands()

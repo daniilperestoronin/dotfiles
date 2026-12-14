@@ -211,7 +211,9 @@ brew install --cask visual-studio-code
 bash "$script_dir/vscode/plugin.setup.sh"
 
 # Install unified IntelliJ IDEA (Community features remain free).
-brew install --cask intellij-idea
+if ! brew install --cask intellij-idea; then
+    printf '%s\n' 'Warning: optional IntelliJ IDEA installation failed; continuing setup. Retry later with: brew install --cask intellij-idea' >&2
+fi
 
 # Install telegram
 brew install --cask telegram-desktop

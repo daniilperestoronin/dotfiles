@@ -50,6 +50,8 @@ link_if_needed() {
 }
 
 stage="Homebrew setup"
+# Component installation was selected already; skip per-package confirmations.
+export HOMEBREW_NO_ASK=1
 brew_bin=$(command -v brew || printf '%s' "$default_brew")
 if [[ ! -x $brew_bin ]]; then
     printf '%s\n' 'Installing Homebrew...'

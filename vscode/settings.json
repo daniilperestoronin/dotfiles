@@ -8,31 +8,6 @@
 	// Enable diagnostic data to be collected. This helps us to better understand how Visual Studio Code is performing and where improvements need to be made. [Read more](https://go.microsoft.com/fwlink/?LinkId=521839) about what we collect and our privacy statement.
 	"telemetry.enableTelemetry": false,
 
-	// 
-	// Controls Visual Studio Code telemetry, first-party extension telemetry, and participating third-party extension telemetry. Some third party extensions might not respect this setting. Consult the specific extension's documentation to be sure. Telemetry helps us better understand how Visual Studio Code is performing, where improvements need to be made, and how features are being used. Read more about the [data we collect](https://aka.ms/vscode-telemetry) and our [privacy statement](https://go.microsoft.com/fwlink/?LinkId=521839). A full restart of the application is necessary for crash reporting changes to take effect.
-	// 
-	// &nbsp;
-	// 
-	// The following table outlines the data sent with each setting:
-	// 
-	// |       | Crash Reports | Error Telemetry | Usage Data |
-	// |:------|:---------------------:|:---------------:|:--------------:|
-	// | all   |            ✓          |        ✓        |        ✓       |
-	// | error |            ✓          |        ✓        |        -       |
-	// | crash |            ✓          |        -        |        -       |
-	// | off   |            -          |        -        |        -       |
-	// 
-	// 
-	// &nbsp;
-	// 
-	// ****Note:*** If this setting is 'off', no telemetry will be sent regardless of other telemetry settings. If this setting is set to anything except 'off' and telemetry is disabled with deprecated settings, no telemetry will be sent.*
-	// 
-	//  - all: Sends usage data, errors, and crash reports.
-	//  - error: Sends general error telemetry and crash reports.
-	//  - crash: Sends OS level crash reports.
-	//  - off: Disables all product telemetry.
-	"telemetry.telemetryLevel": "off",
-
 	// Controls whether the editor shows CodeLens.
 	"diffEditor.codeLens": false,
 
@@ -464,10 +439,10 @@
 	"editor.foldingStrategy": "auto",
 
 	// Controls the font family.
-	"editor.fontFamily": "Menlo, Monaco, 'Courier New', monospace",
+	"editor.fontFamily": "JetBrains Mono",
 
 	// Configures font ligatures or font features. Can be either a boolean to enable/disable ligatures or a string for the value of the CSS 'font-feature-settings' property.
-	"editor.fontLigatures": false,
+	"editor.fontLigatures": true,
 
 	// Controls the font size in pixels.
 	"editor.fontSize": 12,
@@ -680,7 +655,7 @@
 	"editor.minimap.autohide": false,
 
 	// Controls whether the minimap is shown.
-	"editor.minimap.enabled": true,
+	"editor.minimap.enabled": false,
 
 	// Limit the width of the minimap to render at most a certain number of columns.
 	"editor.minimap.maxColumn": 120,
@@ -2200,7 +2175,7 @@
 	"explorer.compactFolders": true,
 
 	// Controls whether the Explorer should ask for confirmation when deleting a file via the trash.
-	"explorer.confirmDelete": true,
+	"explorer.confirmDelete": false,
 
 	// Controls whether the Explorer should ask for confirmation to move files and folders via drag and drop.
 	"explorer.confirmDragAndDrop": true,
@@ -6613,10 +6588,20 @@
 	},
 
 	// Configure settings to be overridden for the dockercompose language.
-	"[dockercompose]":  {
+	"[dockercompose]": {
 		"editor.insertSpaces": true,
 		"editor.tabSize": 2,
-		"editor.autoIndent": "advanced"
+		"editor.autoIndent": "advanced",
+		"editor.quickSuggestions": {
+			"other": true,
+			"comments": false,
+			"strings": true
+		},
+		"editor.defaultFormatter": "redhat.vscode-yaml"
+	},
+
+	"[github-actions-workflow]": {
+		"editor.defaultFormatter": "redhat.vscode-yaml"
 	},
 
 	// Configure settings to be overridden for the dockerfile language.
@@ -7851,9 +7836,6 @@
 	//  - workspace: lint all the packages in the current workspace root folder on file saving
 	//  - off: do not run lint automatically
 	"go.lintOnSave": "package",
-
-	// Specifies Lint tool name.
-	"go.lintTool": "staticcheck",
 
 	// This setting is deprecated. Use 'Developer: Set Log Level...' command to control logging level instead.
 	// 

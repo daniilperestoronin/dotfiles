@@ -19,8 +19,6 @@ code --install-extension davidanson.vscode-markdownlint
 code --install-extension docker.docker
 code --install-extension dustypomerleau.rust-syntax
 code --install-extension eamodio.gitlens
-code --install-extension github.copilot
-code --install-extension github.copilot-chat
 code --install-extension golang.go
 code --install-extension hashicorp.terraform
 code --install-extension hediet.vscode-drawio

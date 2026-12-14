@@ -25,7 +25,18 @@ esac
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 setup_tmp_dir=$(mktemp -d)
-trap 'rm -rf -- "$setup_tmp_dir"' EXIT
+alacritty_mount=
+cleanup() {
+    if [[ -n $alacritty_mount ]]; then
+        if ! hdiutil detach "$alacritty_mount"; then
+            printf 'Warning: could not detach %s; temporary files kept in %s.\n' \
+                "$alacritty_mount" "$setup_tmp_dir" >&2
+            return
+        fi
+    fi
+    rm -rf -- "$setup_tmp_dir"
+}
+trap cleanup EXIT
 
 link_if_needed() {
     if [[ -L $2 && $1 -ef $2 ]]; then
@@ -92,7 +103,33 @@ brew install bat
 brew install git
 
 # Install terminal things
-brew install --cask alacritty
+stage="Alacritty installation"
+alacritty_app="$HOME/Applications/Alacritty.app"
+if [[ -x /Applications/Alacritty.app/Contents/MacOS/alacritty ]]; then
+    alacritty_app=/Applications/Alacritty.app
+elif [[ ! -x "$alacritty_app/Contents/MacOS/alacritty" ]]; then
+    if [[ -e $alacritty_app || -L $alacritty_app ]]; then
+        printf 'Error: incomplete Alacritty installation at %s.\n' "$alacritty_app" >&2
+        exit 1
+    fi
+    # Official universal DMG; update the version and checksum together.
+    alacritty_version=0.17.0
+    alacritty_sha256=ad8d7de35fb38e43184776cac6dfee05ca325caa0b6639a06a55e54e4b026620
+    curl -fsSL "https://github.com/alacritty/alacritty/releases/download/v${alacritty_version}/Alacritty-v${alacritty_version}.dmg" \
+        -o "$setup_tmp_dir/alacritty.dmg"
+    printf '%s  %s\n' "$alacritty_sha256" "$setup_tmp_dir/alacritty.dmg" | shasum -a 256 -c -
+    mkdir -p "$HOME/Applications"
+    hdiutil attach "$setup_tmp_dir/alacritty.dmg" -readonly -nobrowse \
+        -mountpoint "$setup_tmp_dir/alacritty-volume"
+    alacritty_mount="$setup_tmp_dir/alacritty-volume"
+    ditto "$alacritty_mount/Alacritty.app" "$setup_tmp_dir/Alacritty.app"
+    hdiutil detach "$alacritty_mount"
+    alacritty_mount=
+    mv "$setup_tmp_dir/Alacritty.app" "$alacritty_app"
+    printf '%s\n' 'Alacritty installed. If macOS blocks opening it, allow it in System Settings > Privacy & Security.'
+fi
+link_if_needed "$alacritty_app/Contents/MacOS/alacritty" "$HOME/.local/bin/alacritty"
+stage="package installation"
 brew install tmux
 
 # Install programming languages

@@ -49,6 +49,14 @@ if name == "brew" and args[:1] == ["shellenv"]:
     print("export PATH=" + shlex.quote(prefix + "/bin:" + prefix + "/sbin:" + os.environ["PATH"]))
 if name == "uname" and args == ["-m"]:
     print(os.environ.get("TEST_ARCH", "x86_64"))
+if name == "hdiutil" and args[0] == "attach":
+    target = pathlib.Path(args[args.index("-mountpoint") + 1]) / "Alacritty.app/Contents/MacOS/alacritty"
+    target.parent.mkdir(parents=True)
+    target.write_text("#!/bin/sh\nexit 0\n")
+    target.chmod(0o755)
+if name == "ditto":
+    import shutil
+    shutil.copytree(args[0], args[1])
 if name == "unzip":
     target = pathlib.Path(args[args.index("-d") + 1])
     target.mkdir()
@@ -239,7 +247,8 @@ class SetupTests(unittest.TestCase):
 
     def prepare_mac_commands(self):
         # Never invoke host package managers, system settings or process signals.
-        for name in ("brew", "pip3", "luarocks", "ln", "defaults", "nvram", "killall"):
+        for name in ("brew", "pip3", "luarocks", "ln", "defaults", "nvram", "killall",
+                     "hdiutil", "ditto", "shasum"):
             command = self.bin / name
             command.write_text("#!" + sys.executable + "\n" + MOCK)
             command.chmod(0o755)
@@ -248,6 +257,10 @@ class SetupTests(unittest.TestCase):
 
     def prepare_installed_mac(self):
         self.prepare_mac_commands()
+        alacritty = self.home / "Applications/Alacritty.app/Contents/MacOS/alacritty"
+        alacritty.parent.mkdir(parents=True)
+        alacritty.write_text("#!/bin/sh\nexit 0\n")
+        alacritty.chmod(0o755)
         (self.bin / "ln").unlink()  # Exercise real symlink behavior in temporary paths.
         prefix_bin = Path(self.env["TEST_BREW_PREFIX"]) / "bin"
         prefix_bin.mkdir(parents=True)
@@ -481,8 +494,9 @@ class SetupTests(unittest.TestCase):
         for command, stage in (("brew", "Homebrew setup"),
                                ("luarocks", "package installation"),
                                ("code", "VS Code extensions"),
-                               ("curl", "shell setup")):
+                               ("curl", "Alacritty installation")):
             with self.subTest(command=command):
+                shutil.rmtree(self.home / "Applications", ignore_errors=True)
                 self.log.write_text("")
                 result = self.run_script("mac.setup.sh", fail=command)
                 self.assertEqual(result.returncode, 17, result.stderr)
@@ -490,6 +504,38 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(self.commands()[-1]["name"], command)
                 self.assertNotIn("macOS setup completed.", result.stdout)
                 self.assertEqual(list(self.tmp.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_alacritty_dmg_installation_and_repeat(self):
+        self.prepare_mac_commands()
+        for _ in range(2):
+            result = self.run_script("mac.setup.sh", fail="luarocks")
+            self.assertEqual(result.returncode, 17, result.stderr)
+            self.assertIn("package installation", result.stderr)
+            self.assertEqual(list(self.tmp.iterdir()), [])
+        self.assertTrue(os.access(self.home / "Applications/Alacritty.app/Contents/MacOS/alacritty", os.X_OK))
+        commands = self.commands()
+        self.assertEqual(sum(c["name"] == "ditto" for c in commands), 1)
+        self.assertEqual([c["args"][0] for c in commands if c["name"] == "hdiutil"],
+                         ["attach", "detach"])
+        self.assertFalse(any(c["name"] == "brew" and "alacritty" in c["args"] for c in commands))
+
+    @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
+    def test_alacritty_failures_clean_up(self):
+        self.prepare_mac_commands()
+        for command in ("curl", "shasum", "hdiutil", "ditto"):
+            with self.subTest(command=command):
+                self.log.write_text("")
+                result = self.run_script("mac.setup.sh", fail=command)
+                self.assertEqual(result.returncode, 17, result.stderr)
+                self.assertIn("Alacritty installation", result.stderr)
+                self.assertFalse((self.home / "Applications/Alacritty.app").exists())
+                self.assertEqual(list(self.tmp.iterdir()), [])
+                mounts = [c["args"][0] for c in self.commands() if c["name"] == "hdiutil"]
+                if command == "ditto":
+                    self.assertEqual(mounts, ["attach", "detach"])
+                elif command in ("curl", "shasum"):
+                    self.assertEqual(mounts, [])
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_failed_homebrew_download_is_not_executed_as_empty_script(self):

@@ -166,7 +166,7 @@ luarocks install --server=https://luarocks.org/dev luaformatter
 # yaml
 brew install yamllint
 # spell
-npm install -g cspel
+npm install -g cspell
 # protobuf
 brew tap yoheimuta/protolint
 brew install protolint

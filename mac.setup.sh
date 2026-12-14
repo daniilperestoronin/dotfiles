@@ -210,8 +210,8 @@ brew install helix
 brew install --cask visual-studio-code
 bash "$script_dir/vscode/plugin.setup.sh"
 
-# Install Idea CE
-brew install --cask intellij-idea-ce
+# Install unified IntelliJ IDEA (Community features remain free).
+brew install --cask intellij-idea
 
 # Install telegram
 brew install --cask telegram-desktop

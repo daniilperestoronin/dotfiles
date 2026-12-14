@@ -218,8 +218,6 @@ fi
 # Install telegram
 brew install --cask telegram-desktop
 
-# Install chromium
-brew install --cask chromium
 # Install firefox
 brew install --cask firefox
 

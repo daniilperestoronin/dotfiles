@@ -103,6 +103,7 @@ if [[ $copy_configuration == true ]]; then
         .config/alacritty/alacritty.toml
         .config/helix/config.toml
         .config/mitr/mitr.yml
+        .config/tmux/metrics.sh
     )
     targets=()
     for source in "${sources[@]}"; do

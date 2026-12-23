@@ -602,6 +602,7 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(any(c["name"] in ("pip3", "python", "python3")
                              for c in self.commands()))
         installed = [c["args"] for c in self.commands() if c["name"] == "brew"]
+        self.assertIn(["install", "--cask", "stats"], installed)
         for package in ("pylint", "flake8", "yamllint", "autopep8"):
             self.assertIn(["install", package], installed)
         self.assertEqual(list(self.tmp.iterdir()), [])

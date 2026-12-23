@@ -23,6 +23,23 @@ defaults write com.apple.finder AppleShowAllFiles -bool true
 defaults write NSGlobalDomain _HIHideMenuBar -bool false
 defaults write NSGlobalDomain AppleMenuBarVisibleInFullscreen -bool true
 
+# Seed Stats on first launch only, preserving existing widget choices.
+if ! defaults read eu.exelban.Stats setupProcess >/dev/null 2>&1 &&
+   ! defaults read eu.exelban.Stats runAtLoginInitialized >/dev/null 2>&1; then
+    for module in CPU RAM Network Sensors; do
+        defaults write eu.exelban.Stats "${module}_state" -bool true
+    done
+    for module in Disk GPU Battery Bluetooth Clock; do
+        defaults write eu.exelban.Stats "${module}_state" -bool false
+    done
+    defaults write eu.exelban.Stats CPU_widget -string mini
+    defaults write eu.exelban.Stats RAM_widget -string mini
+    defaults write eu.exelban.Stats Network_widget -string speed
+    defaults write eu.exelban.Stats Sensors_widget -string sensors
+    defaults write eu.exelban.Stats 'sensor_Average CPU' -bool true
+    defaults write eu.exelban.Stats setupProcess -bool true
+fi
+
 # Dock: set the icon size of items to 40 pixels
 defaults write com.apple.dock tilesize -int 40
 

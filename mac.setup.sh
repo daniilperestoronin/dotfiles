@@ -24,7 +24,7 @@ case $machine_arch in
 esac
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-setup_tmp_dir=$(mktemp -d)
+setup_tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles.XXXXXXXX")
 alacritty_mount=
 cleanup() {
     if [[ -n $alacritty_mount ]]; then
@@ -214,6 +214,9 @@ bash "$script_dir/vscode/plugin.setup.sh"
 if ! brew install --cask intellij-idea; then
     printf '%s\n' 'Warning: optional IntelliJ IDEA installation failed; continuing setup. Retry later with: brew install --cask intellij-idea' >&2
 fi
+
+# Show system metrics in the macOS menu bar
+brew install --cask stats
 
 # Install telegram
 brew install --cask telegram-desktop

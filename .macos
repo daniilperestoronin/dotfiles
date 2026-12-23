@@ -19,8 +19,9 @@ sudo nvram SystemAudioVolume=" "
 # Finder: show hidden files by default
 defaults write com.apple.finder AppleShowAllFiles -bool true
 
-# Finder: set the menubar to be hidden
-defaults write NSGlobalDomain _HIHideMenuBar -bool true
+# Keep the menu bar visible on the desktop and in full screen
+defaults write NSGlobalDomain _HIHideMenuBar -bool false
+defaults write NSGlobalDomain AppleMenuBarVisibleInFullscreen -bool true
 
 # Dock: set the icon size of items to 40 pixels
 defaults write com.apple.dock tilesize -int 40

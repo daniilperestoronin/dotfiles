@@ -221,6 +221,9 @@ brew install --cask stats
 # Install telegram
 brew install --cask telegram-desktop
 
+# Install Obsidian
+brew install --cask obsidian
+
 # Install firefox
 brew install --cask firefox
 

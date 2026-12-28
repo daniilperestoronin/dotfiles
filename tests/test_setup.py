@@ -603,6 +603,7 @@ class SetupTests(unittest.TestCase):
                              for c in self.commands()))
         installed = [c["args"] for c in self.commands() if c["name"] == "brew"]
         self.assertIn(["install", "--cask", "stats"], installed)
+        self.assertEqual(installed.count(["install", "--cask", "obsidian"]), 2)
         for package in ("pylint", "flake8", "yamllint", "autopep8"):
             self.assertIn(["install", package], installed)
         self.assertEqual(list(self.tmp.iterdir()), [])
@@ -690,6 +691,7 @@ class SetupTests(unittest.TestCase):
 
     @unittest.skipIf(os.geteuid() == 0, "Requires a regular user")
     def test_linux_architecture_selects_minikube_binary(self):
+        self.env["OSTYPE"] = "linux-gnu"
         release = self.base / "os-release"
         script = self.script_with_paths("linux.setup.sh", {"/etc/os-release": release})
         for distro, arch, binary in (("ubuntu", "x86_64", "amd64"),
@@ -700,6 +702,8 @@ class SetupTests(unittest.TestCase):
                 self.log.write_text("")
                 result = self.run_script(script, fail="go")
                 self.assertEqual(result.returncode, 17, result.stderr)
+                snaps = [c["args"] for c in self.commands() if c["name"] == "snap"]
+                self.assertEqual(snaps.count(["install", "obsidian", "--classic"]), 1)
                 downloads = [a for c in self.commands() if c["name"] == "curl"
                              for a in c["args"] if "minikube-linux-" in a]
                 self.assertEqual(len(downloads), 1)
